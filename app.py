@@ -6,13 +6,15 @@ import pandas as pd
 import streamlit as st
 
 # ---------------------------------------------------------
-# 1. 페이지 및 기본 배점 설정
+# 1. 페이지 및 기본 배점·초기 비밀번호 설정
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="목장예배 및 성경통독 관리 시스템",
     page_icon="⛪",
     layout="wide",
 )
+
+INIT_PIN = "1111"  # 모든 목장의 공통 초기 비밀번호 (4자리 숫자)
 
 SCORE_WEIGHTS = {
     "dawn": 2.0,
@@ -22,6 +24,8 @@ SCORE_WEIGHTS = {
     "fri": 5.0,
     "max_per_person": 30.0,
     "bible_per_10": 1.0,
+    "new_member_per_person": 50.0,  # 새가족 1명당 50점
+    "leader_edu_fixed": 3.0,  # 인도자 교육 참석 시 3점 고정
 }
 
 SPREADSHEET_NAME = "목장예배 보고서 및 출석·성경통독 점수 집계표"
@@ -56,9 +60,7 @@ def load_data():
   except gspread.WorksheetNotFound:
     ws_acc = sh.add_worksheet(title="목장계정", rows=60, cols=5)
     ws_acc.append_row(["목장명", "목자명", "PIN", "재적인원"])
-    default_rows = [
-        [f"{i}목장", f"{i}목자", f"{1000+i}", 5] for i in range(1, 54)
-    ]
+    default_rows = [[f"{i}목장", f"{i}목자", INIT_PIN, 5] for i in range(1, 54)]
     ws_acc.append_rows(default_rows)
 
   try:
@@ -96,7 +98,6 @@ except Exception as e:
   st.error(f"구글 시트 연결에 실패했습니다.\n오류 내용: {e}")
   st.stop()
 
-# URL에 ?mode=admin 이 붙었을 때만 관리자 화면 활성화
 is_admin_mode = st.query_params.get("mode", "") == "admin"
 
 # =========================================================
@@ -105,7 +106,6 @@ is_admin_mode = st.query_params.get("mode", "") == "admin"
 if is_admin_mode:
   st.title("📊 관리자 실시간 환산 점수 대시보드")
 
-  # 1번 적용: Secrets에 등록된 비밀번호 사용 (없을 경우 기본값 admin1234)
   real_admin_pw = st.secrets.get("admin_password", "admin1234")
   admin_pw = st.text_input("관리자 비밀번호 입력", type="password")
 
@@ -155,7 +155,7 @@ if is_admin_mode:
   tab1, tab2, tab3 = st.tabs([
       "🏆 전체 순위 및 환산 점수표",
       "🚨 미제출 목장 확인",
-      "🔗 목장별 전용 링크 목록",
+      "🔗 목장별 전용 링크 및 PIN 현황",
   ])
 
   with tab1:
@@ -195,14 +195,19 @@ if is_admin_mode:
 
   with tab3:
     st.info(
-        "아래 주소를 복사해 각 목장 인도자에게 카카오톡으로 보내주시면, 링크"
-        " 클릭 시 해당 목장이 자동으로 선택되어 열립니다."
+        "초기 비밀번호(PIN)가 그대로인 목장은 '미변경'으로 표시됩니다. 필요 시"
+        " 개별 링크를 복사해 전달하세요."
     )
     base_url = st.text_input(
         "배포된 앱 기본 주소 입력 (예: https://mychurch-mokjang.streamlit.app)",
         value="https://본인앱주소.streamlit.app",
     )
     link_df = df_acc[["목장명", "목자명", "PIN"]].copy()
+    link_df["PIN 상태"] = link_df["PIN"].apply(
+        lambda p: (
+            "미변경(초기값)" if str(p).strip().zfill(4) == INIT_PIN else "변경완료"
+        )
+    )
     link_df["전용 접속 링크"] = link_df["목장명"].apply(
         lambda x: f"{base_url.rstrip('/')}/?mokjang={x}"
     )
@@ -241,10 +246,51 @@ else:
   correct_pin = str(mokjang_info["PIN"]).strip().zfill(4)
 
   if not pin_input:
-    st.info("👆 비밀번호(PIN)를 입력하면 목원 입력표가 열립니다.")
+    st.info("👆 비밀번호(PIN)를 입력하면 다음 단계가 열립니다.")
     st.stop()
   elif pin_input != correct_pin:
     st.error("비밀번호(PIN)가 일치하지 않습니다. 관리자에게 문의하세요.")
+    st.stop()
+
+  # 초기 비밀번호(INIT_PIN) 그대로일 경우: 새 비밀번호 변경 강제
+  if correct_pin == INIT_PIN:
+    st.warning(
+        f"🔒 **{selected_mokjang}**은 현재 초기 비밀번호를 사용 중입니다."
+        " 보안을 위해 먼저 새 비밀번호 4자리를 설정해 주세요."
+    )
+    p1, p2, p3 = st.columns([1, 1, 1])
+    with p1:
+      first_pin1 = st.text_input(
+          "새 비밀번호 (숫자 4자리)",
+          type="password",
+          max_chars=4,
+          key="first_pin1",
+      )
+    with p2:
+      first_pin2 = st.text_input(
+          "새 비밀번호 확인", type="password", max_chars=4, key="first_pin2"
+      )
+    with p3:
+      st.write("")
+      st.write("")
+      if st.button("새 비밀번호 저장 및 시작", type="primary", use_container_width=True):
+        if len(first_pin1) != 4 or not first_pin1.isdigit():
+          st.warning("비밀번호는 반드시 숫자 4자리로 입력해 주세요.")
+        elif first_pin1 == INIT_PIN:
+          st.warning(
+              f"초기 비밀번호({INIT_PIN})와 다른 새로운 4자리 숫자를 입력해"
+              " 주세요."
+          )
+        elif first_pin1 != first_pin2:
+          st.error("두 비밀번호가 일치하지 않습니다.")
+        else:
+          sheet_row_num = int(mokjang_row_idx) + 2
+          ws_acc.update_cell(sheet_row_num, 3, first_pin1)
+          st.success(
+              "🎉 새 비밀번호가 등록되었습니다! 위 '비밀번호 (PIN 4자리)' 칸에"
+              " 방금 설정한 새 비밀번호를 입력하시면 바로 보고서 화면이"
+              " 열립니다."
+          )
     st.stop()
 
   st.success(
@@ -253,10 +299,7 @@ else:
   )
 
   with st.expander("🔑 내 목장 비밀번호(PIN) 변경하기"):
-    st.caption(
-        "초기 비밀번호를 원하시는 숫자 4자리로 변경할 수 있습니다. 변경 즉시"
-        " 구글 시트에 반영됩니다."
-    )
+    st.caption("비밀번호를 다른 숫자 4자리로 변경할 수 있습니다.")
     p1, p2, p3 = st.columns([1, 1, 1])
     with p1:
       new_pin1 = st.text_input(
@@ -275,6 +318,11 @@ else:
       if st.button("비밀번호 저장", use_container_width=True):
         if len(new_pin1) != 4 or not new_pin1.isdigit():
           st.warning("비밀번호는 반드시 숫자 4자리로 입력해 주세요.")
+        elif new_pin1 == INIT_PIN:
+          st.warning(
+              f"초기 비밀번호({INIT_PIN})는 사용할 수 없습니다. 다른 숫자를"
+              " 입력해 주세요."
+          )
         elif new_pin1 != new_pin2:
           st.error("두 비밀번호가 일치하지 않습니다.")
         else:
@@ -285,6 +333,9 @@ else:
               " 때부터 새 비밀번호를 입력해 주세요."
           )
 
+  # ---------------------------------------------------------
+  # 1. 목장 인원 및 특별 가산점 (새가족 1명당 50점 / 교육 참석 3점 고정)
+  # ---------------------------------------------------------
   st.subheader("1. 목장 인원 및 특별 가산점")
   c1, c2, c3 = st.columns(3)
   with c1:
@@ -295,13 +346,22 @@ else:
         value=int(mokjang_info["재적인원"]),
     )
   with c2:
-    bonus_new = st.number_input(
-        "새가족 가산점", min_value=0.0, step=0.5, value=0.0
+    new_member_count = st.number_input(
+        f"새가족 수 (명) — 1명당 {int(SCORE_WEIGHTS['new_member_per_person'])}점",
+        min_value=0,
+        max_value=20,
+        step=1,
+        value=0,
     )
+    bonus_new = float(new_member_count) * SCORE_WEIGHTS["new_member_per_person"]
   with c3:
-    bonus_edu = st.number_input(
-        "인도자 교육 참석 가산점", min_value=0.0, step=0.5, value=0.0
+    st.write("")
+    st.write("")
+    edu_attended = st.checkbox(
+        f"인도자 교육 참석 (+{int(SCORE_WEIGHTS['leader_edu_fixed'])}점 고정)",
+        value=False,
     )
+    bonus_edu = SCORE_WEIGHTS["leader_edu_fixed"] if edu_attended else 0.0
 
   st.subheader("2. 목원별 출석 횟수 및 성경 읽은 장수")
   st.caption(
@@ -338,112 +398,4 @@ else:
           "새벽(0~5)": 0,
           "목장(0~1)": 1,
           "주일저녁(0~1)": 0,
-          "수요(0~1)": 0,
-          "금요(0~1)": 0,
-          "성경(장수)": 0,
-      })
-
-  input_df = pd.DataFrame(init_rows)
-
-  edited_df = st.data_editor(
-      input_df,
-      use_container_width=True,
-      hide_index=True,
-      column_config={
-          "성명": st.column_config.TextColumn("목원 성명", required=True),
-          "새벽(0~5)": st.column_config.NumberColumn(
-              "새벽(0~5)", min_value=0, max_value=5, step=1
-          ),
-          "목장(0~1)": st.column_config.NumberColumn(
-              "목장(0~1)", min_value=0, max_value=1, step=1
-          ),
-          "주일저녁(0~1)": st.column_config.NumberColumn(
-              "주일저녁(0~1)", min_value=0, max_value=1, step=1
-          ),
-          "수요(0~1)": st.column_config.NumberColumn(
-              "수요(0~1)", min_value=0, max_value=1, step=1
-          ),
-          "금요(0~1)": st.column_config.NumberColumn(
-              "금요(0~1)", min_value=0, max_value=1, step=1
-          ),
-          "성경(장수)": st.column_config.NumberColumn(
-              "성경 읽은 장수", min_value=0, max_value=2000, step=1
-          ),
-      },
-  )
-
-  sum_dawn = int(edited_df["새벽(0~5)"].sum())
-  sum_cell = int(edited_df["목장(0~1)"].sum())
-  sum_sun = int(edited_df["주일저녁(0~1)"].sum())
-  sum_wed = int(edited_df["수요(0~1)"].sum())
-  sum_fri = int(edited_df["금요(0~1)"].sum())
-  sum_bible = int(edited_df["성경(장수)"].sum())
-
-  worship_raw_score = (
-      sum_dawn * SCORE_WEIGHTS["dawn"]
-      + sum_cell * SCORE_WEIGHTS["cell"]
-      + sum_sun * SCORE_WEIGHTS["sun_pm"]
-      + sum_wed * SCORE_WEIGHTS["wed"]
-      + sum_fri * SCORE_WEIGHTS["fri"]
-  )
-  max_worship_score = member_count * SCORE_WEIGHTS["max_per_person"]
-  worship_100_score = (
-      round((worship_raw_score / max_worship_score) * 100, 1)
-      if max_worship_score > 0
-      else 0.0
-  )
-  bible_score = round((sum_bible / 10.0) * SCORE_WEIGHTS["bible_per_10"], 1)
-  total_final_score = round(
-      worship_100_score + bible_score + bonus_new + bonus_edu, 1
-  )
-
-  st.divider()
-  st.subheader("3. 자동 환산 점수 미리보기")
-  m1, m2, m3, m4 = st.columns(4)
-  m1.metric(
-      "예배 환산점수 (100점 만점)",
-      f"{worship_100_score} 점",
-      f"원점수 {int(worship_raw_score)}/{int(max_worship_score)}",
-  )
-  m2.metric("성경통독 점수", f"{bible_score} 점", f"총 {sum_bible}장")
-  m3.metric(
-      "특별 가산점",
-      f"{bonus_new + bonus_edu} 점",
-      f"새가족 {bonus_new} + 교육 {bonus_edu}",
-  )
-  m4.metric("🏆 최종 종합점수", f"{total_final_score} 점")
-
-  if st.button(
-      "🚀 구글 시트에 최종 제출하기", type="primary", use_container_width=True
-  ):
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    members_json = edited_df.to_json(orient="records", force_ascii=False)
-
-    new_row = [
-        now_str,
-        week_label,
-        selected_mokjang,
-        member_count,
-        sum_dawn,
-        sum_cell,
-        sum_sun,
-        sum_wed,
-        sum_fri,
-        worship_raw_score,
-        worship_100_score,
-        sum_bible,
-        bible_score,
-        bonus_new,
-        bonus_edu,
-        total_final_score,
-        members_json,
-    ]
-    ws_rec.append_row(new_row)
-    if int(mokjang_info["재적인원"]) != member_count:
-      ws_acc.update_cell(int(mokjang_row_idx) + 2, 4, member_count)
-
-    st.balloons()
-    st.success(
-        f"✅ {selected_mokjang}의 [{week_label}] 보고서가 구글 시트에"
-        " 성공적으로 반영되었습니다!"
-    )
+          "수요(0~1)":
