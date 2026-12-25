@@ -114,7 +114,6 @@ if menu == "📝 목장 인도자 점수 입력":
       " 주세요."
   )
 
-  # URL 파라미터(?mokjang=1목장)가 있으면 해당 목장 자동 선택
   mokjang_list = df_acc["목장명"].tolist()
   url_mokjang = st.query_params.get("mokjang", "")
   default_idx = (
@@ -149,7 +148,6 @@ if menu == "📝 목장 인도자 점수 입력":
       " 인증되었습니다."
   )
 
-  # [신규 기능] 인도자 본인 비밀번호(PIN) 변경 접이식 메뉴
   with st.expander("🔑 내 목장 비밀번호(PIN) 변경하기"):
     st.caption(
         "초기 비밀번호를 원하시는 숫자 4자리로 변경할 수 있습니다. 변경 즉시"
@@ -176,7 +174,6 @@ if menu == "📝 목장 인도자 점수 입력":
         elif new_pin1 != new_pin2:
           st.error("두 비밀번호가 일치하지 않습니다.")
         else:
-          # 구글 시트 '목장계정' 탭의 해당 행 C열(PIN) 업데이트 (헤더가 1행이므로 +2)
           sheet_row_num = int(mokjang_row_idx) + 2
           ws_acc.update_cell(sheet_row_num, 3, new_pin1)
           st.success(
@@ -196,7 +193,7 @@ if menu == "📝 목장 인도자 점수 입력":
     )
   with c2:
     bonus_new = st.number_input(
-        "새가족/장기결석 복귀 가산점", min_value=0.0, step=0.5, value=0.0
+        "새가족 가산점", min_value=0.0, step=0.5, value=0.0
     )
   with c3:
     bonus_edu = st.number_input(
@@ -339,7 +336,6 @@ if menu == "📝 목장 인도자 점수 입력":
         members_json,
     ]
     ws_rec.append_row(new_row)
-    # 재적 인원이 변경된 경우 목장계정 시트도 동기화
     if int(mokjang_info["재적인원"]) != member_count:
       ws_acc.update_cell(int(mokjang_row_idx) + 2, 4, member_count)
 
