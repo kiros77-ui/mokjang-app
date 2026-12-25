@@ -90,25 +90,129 @@ def load_data():
   return sh, ws_acc, ws_rec, df_acc, df_rec
 
 
-# ---------------------------------------------------------
-# 3. 사이드바 메뉴
-# ---------------------------------------------------------
-st.sidebar.title("⛪ 목장 관리 시스템")
-menu = st.sidebar.radio(
-    "메뉴 선택", ["📝 목장 인도자 점수 입력", "📊 관리자 실시간 집계표"]
-)
-
 try:
   sh, ws_acc, ws_rec, df_acc, df_rec = load_data()
 except Exception as e:
   st.error(f"구글 시트 연결에 실패했습니다.\n오류 내용: {e}")
   st.stop()
 
+# URL에 ?mode=admin 이 붙었을 때만 관리자 화면 활성화
+is_admin_mode = st.query_params.get("mode", "") == "admin"
+
 # =========================================================
-# 화면 A: 목장 인도자 점수 입력 (URL 자동 선택 + PIN 변경 기능)
+# 화면 B: 관리자 실시간 집계표 (?mode=admin 전용)
 # =========================================================
-if menu == "📝 목장 인도자 점수 입력":
-  st.title("📝 주간 목장예배 & 성경통독 보고")
+if is_admin_mode:
+  st.title("📊 관리자 실시간 환산 점수 대시보드")
+
+  # 1번 적용: Secrets에 등록된 비밀번호 사용 (없을 경우 기본값 admin1234)
+  real_admin_pw = st.secrets.get("admin_password", "admin1234")
+  admin_pw = st.text_input("관리자 비밀번호 입력", type="password")
+
+  if not admin_pw:
+    st.info("관리자 비밀번호를 입력해 주세요.")
+    st.stop()
+  elif admin_pw != real_admin_pw:
+    st.error("비밀번호가 일치하지 않습니다.")
+    st.stop()
+
+  if df_rec.empty:
+    st.info("아직 제출된 주간 보고서가 없습니다.")
+    st.stop()
+
+  weeks = sorted(df_rec["보고주차"].unique().tolist(), reverse=True)
+  target_week = st.selectbox("조회할 보고 주차 선택", weeks)
+
+  week_df = df_rec[df_rec["보고주차"] == target_week].copy()
+  latest_df = week_df.drop_duplicates(subset=["목장명"], keep="last").copy()
+  latest_df = latest_df.sort_values(
+      by="최종종합점수", ascending=False
+  ).reset_index(drop=True)
+  latest_df.index = latest_df.index + 1
+  latest_df.index.name = "순위"
+
+  submitted_count = len(latest_df)
+  total_mokjang = len(df_acc)
+  avg_final = round(latest_df["최종종합점수"].mean(), 1)
+  total_bible = int(latest_df["성경총장수"].sum())
+  top_mokjang = latest_df.iloc[0]["목장명"]
+
+  k1, k2, k3, k4 = st.columns(4)
+  k1.metric(
+      "제출 완료 목장",
+      f"{submitted_count} / {total_mokjang}개",
+      f"미제출 {total_mokjang - submitted_count}개",
+  )
+  k2.metric("전체 평균 종합점수", f"{avg_final} 점")
+  k3.metric("금주 전체 성경통독", f"{total_bible:,} 장")
+  k4.metric(
+      "현재 1위 목장",
+      top_mokjang,
+      f"{latest_df.iloc[0]['최종종합점수']} 점",
+  )
+
+  st.divider()
+  tab1, tab2, tab3 = st.tabs([
+      "🏆 전체 순위 및 환산 점수표",
+      "🚨 미제출 목장 확인",
+      "🔗 목장별 전용 링크 목록",
+  ])
+
+  with tab1:
+    display_cols = [
+        "목장명",
+        "재적인원",
+        "새벽합계",
+        "목장합계",
+        "주일저녁합계",
+        "수요합계",
+        "금요합계",
+        "예배환산점수",
+        "성경총장수",
+        "성경통독점수",
+        "새가족가산점",
+        "교육가산점",
+        "최종종합점수",
+        "제출일시",
+    ]
+    st.dataframe(latest_df[display_cols], use_container_width=True)
+
+    csv_data = latest_df[display_cols].to_csv(index=True).encode("utf-8-sig")
+    st.download_button(
+        label="📥 엑셀(CSV) 파일로 다운로드",
+        data=csv_data,
+        file_name=f"목장점수집계_{target_week}.csv",
+        mime="text/csv",
+    )
+
+  with tab2:
+    submitted_set = set(latest_df["목장명"])
+    missing_df = df_acc[~df_acc["목장명"].isin(submitted_set)][
+        ["목장명", "목자명", "재적인원"]
+    ]
+    st.write(f"**미제출 목장 목록 (총 {len(missing_df)}개 목장)**")
+    st.dataframe(missing_df, use_container_width=True, hide_index=True)
+
+  with tab3:
+    st.info(
+        "아래 주소를 복사해 각 목장 인도자에게 카카오톡으로 보내주시면, 링크"
+        " 클릭 시 해당 목장이 자동으로 선택되어 열립니다."
+    )
+    base_url = st.text_input(
+        "배포된 앱 기본 주소 입력 (예: https://mychurch-mokjang.streamlit.app)",
+        value="https://본인앱주소.streamlit.app",
+    )
+    link_df = df_acc[["목장명", "목자명", "PIN"]].copy()
+    link_df["전용 접속 링크"] = link_df["목장명"].apply(
+        lambda x: f"{base_url.rstrip('/')}/?mokjang={x}"
+    )
+    st.dataframe(link_df, use_container_width=True, hide_index=True)
+
+# =========================================================
+# 화면 A: 목장 인도자 점수 입력 (기본 화면)
+# =========================================================
+else:
+  st.title("⛪ 주간 목장예배 & 성경통독 보고")
   st.caption(
       "목장을 선택하고 4자리 비밀번호(PIN)를 입력한 뒤 이번 주 기록을 제출해"
       " 주세요."
@@ -181,7 +285,6 @@ if menu == "📝 목장 인도자 점수 입력":
               " 때부터 새 비밀번호를 입력해 주세요."
           )
 
-  # 재적 인원 설정 및 가산점
   st.subheader("1. 목장 인원 및 특별 가산점")
   c1, c2, c3 = st.columns(3)
   with c1:
@@ -344,106 +447,3 @@ if menu == "📝 목장 인도자 점수 입력":
         f"✅ {selected_mokjang}의 [{week_label}] 보고서가 구글 시트에"
         " 성공적으로 반영되었습니다!"
     )
-
-# =========================================================
-# 화면 B: 관리자 실시간 집계표
-# =========================================================
-elif menu == "📊 관리자 실시간 집계표":
-  st.title("📊 관리자 실시간 환산 점수 대시보드")
-
-  admin_pw = st.sidebar.text_input("관리자 비밀번호", type="password")
-  if admin_pw != "admin1234":
-    st.warning("좌측 사이드바에 관리자 비밀번호를 입력해 주세요.")
-    st.stop()
-
-  if df_rec.empty:
-    st.info("아직 제출된 주간 보고서가 없습니다.")
-    st.stop()
-
-  weeks = sorted(df_rec["보고주차"].unique().tolist(), reverse=True)
-  target_week = st.selectbox("조회할 보고 주차 선택", weeks)
-
-  week_df = df_rec[df_rec["보고주차"] == target_week].copy()
-  latest_df = week_df.drop_duplicates(subset=["목장명"], keep="last").copy()
-  latest_df = latest_df.sort_values(
-      by="최종종합점수", ascending=False
-  ).reset_index(drop=True)
-  latest_df.index = latest_df.index + 1
-  latest_df.index.name = "순위"
-
-  submitted_count = len(latest_df)
-  total_mokjang = len(df_acc)
-  avg_final = round(latest_df["최종종합점수"].mean(), 1)
-  total_bible = int(latest_df["성경총장수"].sum())
-  top_mokjang = latest_df.iloc[0]["목장명"]
-
-  k1, k2, k3, k4 = st.columns(4)
-  k1.metric(
-      "제출 완료 목장",
-      f"{submitted_count} / {total_mokjang}개",
-      f"미제출 {total_mokjang - submitted_count}개",
-  )
-  k2.metric("전체 평균 종합점수", f"{avg_final} 점")
-  k3.metric("금주 전체 성경통독", f"{total_bible:,} 장")
-  k4.metric(
-      "현재 1위 목장",
-      top_mokjang,
-      f"{latest_df.iloc[0]['최종종합점수']} 점",
-  )
-
-  st.divider()
-  tab1, tab2, tab3 = st.tabs([
-      "🏆 전체 순위 및 환산 점수표",
-      "🚨 미제출 목장 확인",
-      "🔗 목장별 전용 링크 목록",
-  ])
-
-  with tab1:
-    display_cols = [
-        "목장명",
-        "재적인원",
-        "새벽합계",
-        "목장합계",
-        "주일저녁합계",
-        "수요합계",
-        "금요합계",
-        "예배환산점수",
-        "성경총장수",
-        "성경통독점수",
-        "새가족가산점",
-        "교육가산점",
-        "최종종합점수",
-        "제출일시",
-    ]
-    st.dataframe(latest_df[display_cols], use_container_width=True)
-
-    csv_data = latest_df[display_cols].to_csv(index=True).encode("utf-8-sig")
-    st.download_button(
-        label="📥 엑셀(CSV) 파일로 다운로드",
-        data=csv_data,
-        file_name=f"목장점수집계_{target_week}.csv",
-        mime="text/csv",
-    )
-
-  with tab2:
-    submitted_set = set(latest_df["목장명"])
-    missing_df = df_acc[~df_acc["목장명"].isin(submitted_set)][
-        ["목장명", "목자명", "재적인원"]
-    ]
-    st.write(f"**미제출 목장 목록 (총 {len(missing_df)}개 목장)**")
-    st.dataframe(missing_df, use_container_width=True, hide_index=True)
-
-  with tab3:
-    st.info(
-        "아래 주소를 복사해 각 목장 인도자에게 카카오톡으로 보내주시면, 링크"
-        " 클릭 시 해당 목장이 자동으로 선택되어 열립니다."
-    )
-    base_url = st.text_input(
-        "배포된 앱 기본 주소 입력 (예: https://mychurch-mokjang.streamlit.app)",
-        value="https://본인앱주소.streamlit.app",
-    )
-    link_df = df_acc[["목장명", "목자명", "PIN"]].copy()
-    link_df["전용 접속 링크"] = link_df["목장명"].apply(
-        lambda x: f"{base_url.rstrip('/')}/?mokjang={x}"
-    )
-    st.dataframe(link_df, use_container_width=True, hide_index=True)
