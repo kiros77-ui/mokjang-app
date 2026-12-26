@@ -9,7 +9,7 @@ import streamlit as st
 # 1. 페이지 및 기본 배점·초기 비밀번호 설정
 # ---------------------------------------------------------
 st.set_page_config(
-    page_title="목장예배 및 성경통독 관리 시스템",
+    page_title="주간 목장 보고",
     page_icon="⛪",
     layout="wide",
 )
@@ -71,9 +71,9 @@ def get_worksheets():
     try:
         ws_acc = sh.worksheet("목장계정")
     except gspread.WorksheetNotFound:
-        ws_acc = sh.add_worksheet(title="목장계정", rows=60, cols=20)
+        ws_acc = sh.add_worksheet(title="목장계정", rows=60, cols=35)
         headers = ["목장명", "목자명", "PIN", "재적인원"] + [
-            f"목원{i}" for i in range(1, 16)
+            f"목원{i}" for i in range(1, 31)
         ]
         ws_acc.append_row(headers)
         default_rows = [
@@ -259,7 +259,7 @@ if is_admin_mode:
 # 화면 A: 목장 인도자 점수 입력 (기본 화면)
 # =========================================================
 else:
-    st.title("⛪ 주간 목장예배 & 성경통독 보고")
+    st.title("⛪ 주간 목장 보고")
     st.caption(
         "매주 토요일 한 주간의 예배 출석과 성경통독을 정리해 제출해 주세요."
     )
@@ -418,22 +418,23 @@ else:
     st.subheader("1. 목장 인원 및 특별 가산점")
     c1, c2, c3 = st.columns(3)
     with c1:
-        default_member_count = (
+        raw_count = (
             len(preset_names)
             if len(preset_names) > 0
             else int(mokjang_info["재적인원"])
         )
+        default_member_count = max(1, min(30, raw_count))
         member_count = st.number_input(
             "현재 재적 인원 (명)",
             min_value=1,
-            max_value=20,
+            max_value=30,
             value=default_member_count,
         )
     with c2:
         new_member_count = st.number_input(
             f"새가족 수 (명) — 1명당 {int(SCORE_WEIGHTS['new_member_per_person'])}점",
             min_value=0,
-            max_value=20,
+            max_value=30,
             step=1,
             value=0,
         )
@@ -478,7 +479,6 @@ else:
 
     init_rows = []
     for idx in range(member_count):
-        # 1순위: 직전 주 제출 기록에 저장된 이름 / 2순위: 구글 시트 목장계정에 미리 등록한 이름 / 3순위: 기본값
         if idx < len(prev_members):
             pm = prev_members[idx]
             row_item = {
