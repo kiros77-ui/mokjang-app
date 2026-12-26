@@ -35,11 +35,9 @@ def get_current_week_label():
     """한국 시간(KST) 기준 일요일~토요일 주간 단위로 현재 보고 주차 계산"""
     kst = timezone(timedelta(hours=9))
     now = datetime.now(kst)
-    # 해당 주 토요일 날짜 기준으로 월과 주차를 산출해 일~토가 같은 주차로 묶이도록 처리
     days_until_sat = (5 - now.weekday()) % 7
     saturday_of_week = now + timedelta(days=days_until_sat)
     first_day = saturday_of_week.replace(day=1)
-    # 파이썬 weekday(): 월=0 ... 토=5, 일=6 -> 일요일=0, 월=1 ... 토=6으로 변환
     first_sun_offset = (first_day.weekday() + 1) % 7
     week_num = (saturday_of_week.day + first_sun_offset - 1) // 7 + 1
     return f"{saturday_of_week.year}년 {saturday_of_week.month}월 {week_num}주차"
@@ -73,8 +71,11 @@ def get_worksheets():
     try:
         ws_acc = sh.worksheet("목장계정")
     except gspread.WorksheetNotFound:
-        ws_acc = sh.add_worksheet(title="목장계정", rows=60, cols=5)
-        ws_acc.append_row(["목장명", "목자명", "PIN", "재적인원"])
+        ws_acc = sh.add_worksheet(title="목장계정", rows=60, cols=20)
+        headers = ["목장명", "목자명", "PIN", "재적인원"] + [
+            f"목원{i}" for i in range(1, 16)
+        ]
+        ws_acc.append_row(headers)
         default_rows = [
             [f"{i}목장", f"{i}목자", INIT_PIN, 5] for i in range(1, 54)
         ]
@@ -401,17 +402,32 @@ else:
             if "다음주예배장소" in last_record:
                 default_this_place = str(last_record["다음주예배장소"]).strip()
 
+    # 목장계정 탭에 미리 등록해 둔 목원 이름 목록 추출 (E열 이후 모든 열)
+    preset_names = []
+    extra_cols = [
+        c for c in df_acc.columns if c not in ["목장명", "목자명", "PIN", "재적인원"]
+    ]
+    for col_name in extra_cols:
+        val = str(mokjang_info[col_name]).strip()
+        if val and val.lower() != "nan":
+            preset_names.append(val)
+
     # ---------------------------------------------------------
     # 1. 목장 인원 및 특별 가산점
     # ---------------------------------------------------------
     st.subheader("1. 목장 인원 및 특별 가산점")
     c1, c2, c3 = st.columns(3)
     with c1:
+        default_member_count = (
+            len(preset_names)
+            if len(preset_names) > 0
+            else int(mokjang_info["재적인원"])
+        )
         member_count = st.number_input(
             "현재 재적 인원 (명)",
             min_value=1,
             max_value=20,
-            value=int(mokjang_info["재적인원"]),
+            value=default_member_count,
         )
     with c2:
         new_member_count = st.number_input(
@@ -462,6 +478,7 @@ else:
 
     init_rows = []
     for idx in range(member_count):
+        # 1순위: 직전 주 제출 기록에 저장된 이름 / 2순위: 구글 시트 목장계정에 미리 등록한 이름 / 3순위: 기본값
         if idx < len(prev_members):
             pm = prev_members[idx]
             row_item = {
@@ -475,7 +492,13 @@ else:
             }
             init_rows.append(row_item)
         else:
-            default_name = mokjang_info["목자명"] if idx == 0 else f"목원{idx+1}"
+            if idx < len(preset_names):
+                default_name = preset_names[idx]
+            elif idx == 0:
+                default_name = mokjang_info["목자명"]
+            else:
+                default_name = f"목원{idx+1}"
+
             row_item = {
                 "성명": default_name,
                 "새벽(0~5)": 0,
@@ -536,7 +559,6 @@ else:
         if max_worship_score > 0
         else 0.0
     )
-    # 10장 기준 미만은 버림 처리 (정수 나눗셈 // 10 적용)
     bible_units = sum_bible // 10
     bible_score = round(float(bible_units) * SCORE_WEIGHTS["bible_per_10"], 1)
 
