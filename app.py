@@ -32,7 +32,7 @@ SPREADSHEET_NAME = "목장예배 보고서 및 출석·성경통독 점수 집�
 
 
 # ---------------------------------------------------------
-# 2. 구글 시트 연동 함수
+# 2. 구글 시트 연동 함수 (60초 캐싱으로 429 읽기 한도 초과 방지)
 # ---------------------------------------------------------
 @st.cache_resource
 def get_gspread_client():
@@ -51,7 +51,8 @@ def get_gspread_client():
     return gspread.authorize(creds)
 
 
-def load_data():
+@st.cache_resource
+def get_worksheets():
     client = get_gspread_client()
     sh = client.open(SPREADSHEET_NAME)
 
@@ -89,15 +90,25 @@ def load_data():
             "목원상세JSON",
         ])
 
+    return ws_acc, ws_rec
+
+
+@st.cache_data(ttl=60)
+def fetch_all_records():
+    ws_acc, ws_rec = get_worksheets()
     df_acc = pd.DataFrame(ws_acc.get_all_records())
     df_rec = pd.DataFrame(ws_rec.get_all_records())
-    return sh, ws_acc, ws_rec, df_acc, df_rec
+    return df_acc, df_rec
 
 
 try:
-    sh, ws_acc, ws_rec, df_acc, df_rec = load_data()
+    ws_acc, ws_rec = get_worksheets()
+    df_acc, df_rec = fetch_all_records()
 except Exception as e:
-    st.error(f"구글 시트 연결에 실패했습니다.\n오류 내용: {e}")
+    st.error(
+        "구글 시트 연결이 일시적으로 지연되었습니다. 1분 후 새로고침(F5)을"
+        f" 눌러주세요.\n오류 내용: {e}"
+    )
     st.stop()
 
 is_admin_mode = st.query_params.get("mode", "") == "admin"
@@ -106,7 +117,14 @@ is_admin_mode = st.query_params.get("mode", "") == "admin"
 # 화면 B: 관리자 실시간 집계표 (?mode=admin 전용)
 # =========================================================
 if is_admin_mode:
-    st.title("📊 관리자 실시간 환산 점수 대시보드")
+    col_title, col_refresh = st.columns([4, 1])
+    with col_title:
+        st.title("📊 관리자 실시간 환산 점수 대시보드")
+    with col_refresh:
+        st.write("")
+        if st.button("🔄 최신 데이터 새로고침", use_container_width=True):
+            fetch_all_records.clear()
+            st.rerun()
 
     real_admin_pw = st.secrets.get("admin_password", "admin1234")
     admin_pw = st.text_input("관리자 비밀번호 입력", type="password")
@@ -297,6 +315,7 @@ else:
                 else:
                     sheet_row_num = int(mokjang_row_idx) + 2
                     ws_acc.update_cell(sheet_row_num, 3, first_pin1)
+                    fetch_all_records.clear()  # 변경된 PIN 즉시 반영을 위해 캐시 초기화
                     st.success(
                         "🎉 새 비밀번호가 등록되었습니다! 위 '비밀번호 (PIN 4자리)'"
                         " 칸에 방금 설정한 새 비밀번호를 입력하시면 바로 보고서"
@@ -342,6 +361,7 @@ else:
                 else:
                     sheet_row_num = int(mokjang_row_idx) + 2
                     ws_acc.update_cell(sheet_row_num, 3, new_pin1)
+                    fetch_all_records.clear()  # 변경된 PIN 즉시 반영
                     st.success(
                         f"🎉 {selected_mokjang}의 비밀번호가 변경되었습니다!"
                         " 다음 접속 때부터 새 비밀번호를 입력해 주세요."
@@ -520,6 +540,7 @@ else:
         if int(mokjang_info["재적인원"]) != member_count:
             ws_acc.update_cell(int(mokjang_row_idx) + 2, 4, member_count)
 
+        fetch_all_records.clear()  # 방금 제출한 기록이 즉시 반영되도록 캐시 초기화
         st.balloons()
         st.success(
             f"✅ {selected_mokjang}의 [{week_label}] 보고서가 구글 시트에"
