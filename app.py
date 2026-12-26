@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import gspread
 from google.oauth2.service_account import Credentials
 import pandas as pd
@@ -29,6 +29,20 @@ SCORE_WEIGHTS = {
 }
 
 SPREADSHEET_NAME = "목장예배 보고서 및 출석·성경통독 점수 집계표"
+
+
+def get_current_week_label():
+    """한국 시간(KST) 기준 일요일~토요일 주간 단위로 현재 보고 주차 계산"""
+    kst = timezone(timedelta(hours=9))
+    now = datetime.now(kst)
+    # 해당 주 토요일 날짜 기준으로 월과 주차를 산출해 일~토가 같은 주차로 묶이도록 처리
+    days_until_sat = (5 - now.weekday()) % 7
+    saturday_of_week = now + timedelta(days=days_until_sat)
+    first_day = saturday_of_week.replace(day=1)
+    # 파이썬 weekday(): 월=0 ... 토=5, 일=6 -> 일요일=0, 월=1 ... 토=6으로 변환
+    first_sun_offset = (first_day.weekday() + 1) % 7
+    week_num = (saturday_of_week.day + first_sun_offset - 1) // 7 + 1
+    return f"{saturday_of_week.year}년 {saturday_of_week.month}월 {week_num}주차"
 
 
 # ---------------------------------------------------------
@@ -69,7 +83,7 @@ def get_worksheets():
     try:
         ws_rec = sh.worksheet("주간제출기록")
     except gspread.WorksheetNotFound:
-        ws_rec = sh.add_worksheet(title="주간제출기록", rows=1000, cols=18)
+        ws_rec = sh.add_worksheet(title="주간제출기록", rows=1000, cols=20)
         ws_rec.append_row([
             "제출일시",
             "보고주차",
@@ -87,6 +101,8 @@ def get_worksheets():
             "새가족가산점",
             "교육가산점",
             "최종종합점수",
+            "이번주예배장소",
+            "다음주예배장소",
             "목원상세JSON",
         ])
 
@@ -179,7 +195,7 @@ if is_admin_mode:
     ])
 
     with tab1:
-        display_cols = [
+        base_cols = [
             "목장명",
             "재적인원",
             "새벽합계",
@@ -193,8 +209,11 @@ if is_admin_mode:
             "새가족가산점",
             "교육가산점",
             "최종종합점수",
+            "이번주예배장소",
+            "다음주예배장소",
             "제출일시",
         ]
+        display_cols = [c for c in base_cols if c in latest_df.columns]
         st.dataframe(latest_df[display_cols], use_container_width=True)
 
         csv_data = latest_df[display_cols].to_csv(index=True).encode("utf-8-sig")
@@ -241,8 +260,7 @@ if is_admin_mode:
 else:
     st.title("⛪ 주간 목장예배 & 성경통독 보고")
     st.caption(
-        "목장을 선택하고 4자리 비밀번호(PIN)를 입력한 뒤 이번 주 기록을 제출해"
-        " 주세요."
+        "매주 토요일 한 주간의 예배 출석과 성경통독을 정리해 제출해 주세요."
     )
 
     mokjang_list = df_acc["목장명"].tolist()
@@ -261,7 +279,9 @@ else:
             "비밀번호 (PIN 4자리)", type="password", max_chars=4
         )
     with col3:
-        week_label = st.text_input("보고 주차", value="2026년 12월 4주차")
+        week_label = st.text_input(
+            "보고 주차 (토요일 마감 기준)", value=get_current_week_label()
+        )
 
     mokjang_row_idx = df_acc[df_acc["목장명"] == selected_mokjang].index[0]
     mokjang_info = df_acc.iloc[mokjang_row_idx]
@@ -315,7 +335,7 @@ else:
                 else:
                     sheet_row_num = int(mokjang_row_idx) + 2
                     ws_acc.update_cell(sheet_row_num, 3, first_pin1)
-                    fetch_all_records.clear()  # 변경된 PIN 즉시 반영을 위해 캐시 초기화
+                    fetch_all_records.clear()
                     st.success(
                         "🎉 새 비밀번호가 등록되었습니다! 위 '비밀번호 (PIN 4자리)'"
                         " 칸에 방금 설정한 새 비밀번호를 입력하시면 바로 보고서"
@@ -361,14 +381,28 @@ else:
                 else:
                     sheet_row_num = int(mokjang_row_idx) + 2
                     ws_acc.update_cell(sheet_row_num, 3, new_pin1)
-                    fetch_all_records.clear()  # 변경된 PIN 즉시 반영
+                    fetch_all_records.clear()
                     st.success(
                         f"🎉 {selected_mokjang}의 비밀번호가 변경되었습니다!"
                         " 다음 접속 때부터 새 비밀번호를 입력해 주세요."
                     )
 
+    # 이전 제출 기록 조회 (목원 명단 및 지난주 예고된 다음주 예배 장소 불러오기)
+    prev_members = []
+    default_this_place = ""
+    if not df_rec.empty:
+        prev_sub = df_rec[df_rec["목장명"] == selected_mokjang]
+        if not prev_sub.empty:
+            last_record = prev_sub.iloc[-1]
+            try:
+                prev_members = json.loads(last_record["목원상세JSON"])
+            except Exception:
+                prev_members = []
+            if "다음주예배장소" in last_record:
+                default_this_place = str(last_record["다음주예배장소"]).strip()
+
     # ---------------------------------------------------------
-    # 1. 목장 인원 및 특별 가산점 (새가족 1명당 50점 / 교육 참석 3점 고정)
+    # 1. 목장 인원 및 특별 가산점
     # ---------------------------------------------------------
     st.subheader("1. 목장 인원 및 특별 가산점")
     c1, c2, c3 = st.columns(3)
@@ -399,20 +433,32 @@ else:
         )
         bonus_edu = SCORE_WEIGHTS["leader_edu_fixed"] if edu_attended else 0.0
 
-    st.subheader("2. 목원별 출석 횟수 및 성경 읽은 장수")
-    st.caption(
-        "새벽예배는 0~5회, 나머지 예배는 0 또는 1회로 입력해 주세요. (성명"
-        " 수정 시 다음 주에도 그대로 유지됩니다)"
-    )
+    # ---------------------------------------------------------
+    # 2. 목장예배 장소 입력 (이번 주 / 다음 주)
+    # ---------------------------------------------------------
+    st.subheader("2. 목장예배 장소")
+    loc1, loc2 = st.columns(2)
+    with loc1:
+        this_week_place = st.text_input(
+            "이번 주 예배드린 장소",
+            value=default_this_place,
+            placeholder="예: 홍길동 집사 가정 / 교회 2층 소예배실",
+        )
+    with loc2:
+        next_week_place = st.text_input(
+            "다음 주 예배드릴 장소",
+            value="",
+            placeholder="예: 김철수 집사 가정 (미정 시 '미정' 입력)",
+        )
 
-    prev_members = []
-    if not df_rec.empty:
-        prev_sub = df_rec[df_rec["목장명"] == selected_mokjang]
-        if not prev_sub.empty:
-            try:
-                prev_members = json.loads(prev_sub.iloc[-1]["목원상세JSON"])
-            except Exception:
-                prev_members = []
+    # ---------------------------------------------------------
+    # 3. 목원별 출석 횟수 및 성경 읽은 장수
+    # ---------------------------------------------------------
+    st.subheader("3. 목원별 출석 횟수 및 성경 읽은 장수")
+    st.caption(
+        "새벽예배는 0~5회, 나머지 예배는 0 또는 1회로 입력해 주세요. (성경통독은"
+        " 목장 전체 합계 기준 10장당 1점, 10장 미만은 버림 처리됩니다)"
+    )
 
     init_rows = []
     for idx in range(member_count):
@@ -490,20 +536,27 @@ else:
         if max_worship_score > 0
         else 0.0
     )
-    bible_score = round((sum_bible / 10.0) * SCORE_WEIGHTS["bible_per_10"], 1)
+    # 10장 기준 미만은 버림 처리 (정수 나눗셈 // 10 적용)
+    bible_units = sum_bible // 10
+    bible_score = round(float(bible_units) * SCORE_WEIGHTS["bible_per_10"], 1)
+
     total_final_score = round(
         worship_100_score + bible_score + bonus_new + bonus_edu, 1
     )
 
     st.divider()
-    st.subheader("3. 자동 환산 점수 미리보기")
+    st.subheader("4. 자동 환산 점수 미리보기")
     m1, m2, m3, m4 = st.columns(4)
     m1.metric(
         "예배 환산점수 (100점 만점)",
         f"{worship_100_score} 점",
         f"원점수 {int(worship_raw_score)}/{int(max_worship_score)}",
     )
-    m2.metric("성경통독 점수", f"{bible_score} 점", f"총 {sum_bible}장")
+    m2.metric(
+        "성경통독 점수",
+        f"{bible_score} 점",
+        f"총 {sum_bible}장 (10장 미만 버림)",
+    )
     m3.metric(
         "특별 가산점",
         f"{int(bonus_new + bonus_edu)} 점",
@@ -514,7 +567,8 @@ else:
     if st.button(
         "🚀 구글 시트에 최종 제출하기", type="primary", use_container_width=True
     ):
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        kst = timezone(timedelta(hours=9))
+        now_str = datetime.now(kst).strftime("%Y-%m-%d %H:%M:%S")
         members_json = edited_df.to_json(orient="records", force_ascii=False)
 
         new_row = [
@@ -534,13 +588,15 @@ else:
             bonus_new,
             bonus_edu,
             total_final_score,
+            this_week_place.strip(),
+            next_week_place.strip(),
             members_json,
         ]
         ws_rec.append_row(new_row)
         if int(mokjang_info["재적인원"]) != member_count:
             ws_acc.update_cell(int(mokjang_row_idx) + 2, 4, member_count)
 
-        fetch_all_records.clear()  # 방금 제출한 기록이 즉시 반영되도록 캐시 초기화
+        fetch_all_records.clear()
         st.balloons()
         st.success(
             f"✅ {selected_mokjang}의 [{week_label}] 보고서가 구글 시트에"
