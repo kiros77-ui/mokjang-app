@@ -2,9 +2,8 @@ name: Keep Streamlit App Alive
 
 on:
   schedule:
-    # 6시간마다 한 번씩 자동 실행 (UTC 기준)
     - cron: '0 */6 * * *'
-  workflow_dispatch: # 수동 테스트 실행 버튼 활성화
+  workflow_dispatch:
 
 jobs:
   ping:
@@ -12,4 +11,4 @@ jobs:
     steps:
       - name: Wake up Streamlit app
         run: |
-          curl -L -s -o /dev/null -w "%{http_code}\n" "https://dpkc8625.streamlit.app"
+          curl -s -o /dev/null -w "%{http_code}\n" "https://dpkc8625.streamlit.app"
