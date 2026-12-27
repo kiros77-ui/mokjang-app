@@ -27,13 +27,16 @@ jobs:
           with sync_playwright() as p:
               browser = p.chromium.launch()
               page = browser.new_page()
-              page.goto('https://dpkc8625.streamlit.app', timeout=60000)
+              page.goto('https://dpkc8625.streamlit.app/', timeout=60000)
               page.wait_for_timeout(15000)
-              # 만약 이미 잠들어 있다면 깨우기 버튼까지 자동 클릭
+              # 잠들어 있다면 깨우기 버튼 클릭 후 충분히 대기
               btn = page.get_by_text('Yes, get this app back up!')
               if btn.is_visible():
+                  print('App was sleeping. Clicking wake-up button...')
                   btn.click()
-                  page.wait_for_timeout(25000)
+                  page.wait_for_timeout(45000)
+              print('Final URL:', page.url)
               print('Page title:', page.title())
+              print('Body preview:', page.inner_text('body')[:200].replace('\n', ' '))
               browser.close()
           "
