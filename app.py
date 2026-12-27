@@ -153,94 +153,189 @@ if is_admin_mode:
         st.error("비밀번호가 일치하지 않습니다.")
         st.stop()
 
-    if df_rec.empty:
-        st.info("아직 제출된 주간 보고서가 없습니다.")
-        st.stop()
-
-    weeks = sorted(df_rec["보고주차"].unique().tolist(), reverse=True)
-    target_week = st.selectbox("조회할 보고 주차 선택", weeks)
-
-    week_df = df_rec[df_rec["보고주차"] == target_week].copy()
-    latest_df = week_df.drop_duplicates(subset=["목장명"], keep="last").copy()
-    latest_df = latest_df.sort_values(
-        by="최종종합점수", ascending=False
-    ).reset_index(drop=True)
-    latest_df.index = latest_df.index + 1
-    latest_df.index.name = "순위"
-
-    submitted_count = len(latest_df)
-    total_mokjang = len(df_acc)
-    avg_final = round(latest_df["최종종합점수"].mean(), 1)
-    total_bible = int(latest_df["성경총장수"].sum())
-    top_mokjang = latest_df.iloc[0]["목장명"]
-
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric(
-        "제출 완료 목장",
-        f"{submitted_count} / {total_mokjang}개",
-        f"미제출 {total_mokjang - submitted_count}개",
-    )
-    k2.metric("전체 평균 종합점수", f"{avg_final} 점")
-    k3.metric("금주 전체 성경통독", f"{total_bible:,} 장")
-    k4.metric(
-        "현재 1위 목장",
-        top_mokjang,
-        f"{latest_df.iloc[0]['최종종합점수']} 점",
-    )
-
-    st.divider()
-    tab1, tab2, tab3 = st.tabs([
+    tab1, tab2, tab3, tab4 = st.tabs([
         "🏆 전체 순위 및 환산 점수표",
         "🚨 미제출 목장 확인",
+        "👥 목장별 재적 인원 관리",
         "🔗 목장별 전용 링크 및 PIN 현황",
     ])
 
     with tab1:
-        base_cols = [
-            "목장명",
-            "재적인원",
-            "새벽합계",
-            "목장합계",
-            "주일저녁합계",
-            "수요합계",
-            "금요합계",
-            "예배환산점수",
-            "성경총장수",
-            "성경통독점수",
-            "새가족가산점",
-            "교육가산점",
-            "최종종합점수",
-            "이번주예배장소",
-            "다음주예배장소",
-            "제출일시",
-        ]
-        display_cols = [c for c in base_cols if c in latest_df.columns]
-        st.dataframe(latest_df[display_cols], use_container_width=True)
+        if df_rec.empty:
+            st.info("아직 제출된 주간 보고서가 없습니다.")
+        else:
+            weeks = sorted(df_rec["보고주차"].unique().tolist(), reverse=True)
+            target_week = st.selectbox("조회할 보고 주차 선택", weeks)
 
-        csv_data = latest_df[display_cols].to_csv(index=True).encode("utf-8-sig")
-        st.download_button(
-            label="📥 엑셀(CSV) 파일로 다운로드",
-            data=csv_data,
-            file_name=f"목장점수집계_{target_week}.csv",
-            mime="text/csv",
-        )
+            week_df = df_rec[df_rec["보고주차"] == target_week].copy()
+            latest_df = week_df.drop_duplicates(
+                subset=["목장명"], keep="last"
+            ).copy()
+            latest_df = latest_df.sort_values(
+                by="최종종합점수", ascending=False
+            ).reset_index(drop=True)
+            latest_df.index = latest_df.index + 1
+            latest_df.index.name = "순위"
+
+            submitted_count = len(latest_df)
+            total_mokjang = len(df_acc)
+            avg_final = round(latest_df["최종종합점수"].mean(), 1)
+            total_bible = int(latest_df["성경총장수"].sum())
+            top_mokjang = latest_df.iloc[0]["목장명"]
+
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric(
+                "제출 완료 목장",
+                f"{submitted_count} / {total_mokjang}개",
+                f"미제출 {total_mokjang - submitted_count}개",
+            )
+            k2.metric("전체 평균 종합점수", f"{avg_final} 점")
+            k3.metric("금주 전체 성경통독", f"{total_bible:,} 장")
+            k4.metric(
+                "현재 1위 목장",
+                top_mokjang,
+                f"{latest_df.iloc[0]['최종종합점수']} 점",
+            )
+
+            st.divider()
+            base_cols = [
+                "목장명",
+                "재적인원",
+                "새벽합계",
+                "목장합계",
+                "주일저녁합계",
+                "수요합계",
+                "금요합계",
+                "예배환산점수",
+                "성경총장수",
+                "성경통독점수",
+                "새가족가산점",
+                "교육가산점",
+                "최종종합점수",
+                "이번주예배장소",
+                "다음주예배장소",
+                "제출일시",
+            ]
+            display_cols = [c for c in base_cols if c in latest_df.columns]
+            st.dataframe(latest_df[display_cols], use_container_width=True)
+
+            csv_data = (
+                latest_df[display_cols].to_csv(index=True).encode("utf-8-sig")
+            )
+            st.download_button(
+                label="📥 엑셀(CSV) 파일로 다운로드",
+                data=csv_data,
+                file_name=f"목장점수집계_{target_week}.csv",
+                mime="text/csv",
+            )
 
     with tab2:
-        submitted_set = set(latest_df["목장명"])
-        missing_df = df_acc[~df_acc["목장명"].isin(submitted_set)][
-            ["목장명", "목자명", "재적인원"]
-        ]
-        st.write(f"**미제출 목장 목록 (총 {len(missing_df)}개 목장)**")
-        st.dataframe(missing_df, use_container_width=True, hide_index=True)
+        if df_rec.empty:
+            st.info("아직 제출된 주간 보고서가 없습니다.")
+        else:
+            weeks_m = sorted(df_rec["보고주차"].unique().tolist(), reverse=True)
+            target_week_m = st.selectbox(
+                "미제출 조회 주차 선택", weeks_m, key="missing_week"
+            )
+            week_df_m = df_rec[df_rec["보고주차"] == target_week_m]
+            submitted_set = set(week_df_m["목장명"])
+            missing_df = df_acc[~df_acc["목장명"].isin(submitted_set)][
+                ["목장명", "목자명", "재적인원"]
+            ]
+            st.write(f"**미제출 목장 목록 (총 {len(missing_df)}개 목장)**")
+            st.dataframe(missing_df, use_container_width=True, hide_index=True)
 
     with tab3:
+        st.info(
+            "목장 인도자 화면에서는 재적 인원이 잠금 처리되어 있으며, 이곳에서"
+            " 관리자만 각 목장의 재적 인원과 목원 명단을 수정할 수 있습니다."
+        )
+        manage_mokjang = st.selectbox(
+            "인원을 수정할 목장 선택",
+            df_acc["목장명"].tolist(),
+            key="manage_mokjang_select",
+        )
+        m_idx = df_acc[df_acc["목장명"] == manage_mokjang].index[0]
+        m_info = df_acc.iloc[m_idx]
+        sheet_row = int(m_idx) + 2
+
+        extra_cols = [
+            c
+            for c in df_acc.columns
+            if c not in ["목장명", "목자명", "PIN", "재적인원"]
+        ]
+        existing_names = []
+        for col_name in extra_cols:
+            val = str(m_info[col_name]).strip()
+            if val and val.lower() != "nan":
+                existing_names.append(val)
+
+        cur_count = (
+            len(existing_names)
+            if len(existing_names) > 0
+            else int(m_info["재적인원"])
+        )
+        cur_count = max(1, min(30, cur_count))
+
+        col_a, col_b = st.columns([1, 2])
+        with col_a:
+            admin_new_count = st.number_input(
+                f"{manage_mokjang} 재적 인원 (명)",
+                min_value=1,
+                max_value=30,
+                value=cur_count,
+                key="admin_member_count_input",
+            )
+        with col_b:
+            st.caption(
+                "아래 표에서 목원 이름을 입력·수정하고 저장하면 '목장계정' 시트의"
+                " 목원 명단과 재적 인원이 함께 업데이트됩니다."
+            )
+
+        name_rows = []
+        for i in range(admin_new_count):
+            default_n = (
+                existing_names[i]
+                if i < len(existing_names)
+                else (m_info["목자명"] if i == 0 else f"목원{i+1}")
+            )
+            name_rows.append({"번호": i + 1, "목원 성명": default_n})
+
+        edited_names_df = st.data_editor(
+            pd.DataFrame(name_rows),
+            use_container_width=True,
+            hide_index=True,
+            disabled=["번호"],
+            key=f"admin_names_editor_{manage_mokjang}_{admin_new_count}",
+        )
+
+        if st.button(
+            f"💾 {manage_mokjang} 인원 및 명단 저장하기",
+            type="primary",
+            use_container_width=True,
+        ):
+            new_names_list = [
+                str(n).strip()
+                for n in edited_names_df["목원 성명"].tolist()
+                if str(n).strip()
+            ]
+            # 30칸에 맞춰 E열(5열)~AH열(34열) 일괄 업데이트
+            padded_names = new_names_list + [""] * (30 - len(new_names_list))
+            ws_acc.update(f"E{sheet_row}:AH{sheet_row}", [padded_names])
+            fetch_all_records.clear()
+            st.success(
+                f"✅ {manage_mokjang}의 재적 인원이"
+                f" {len(new_names_list)}명으로 저장되었습니다!"
+            )
+
+    with tab4:
         st.info(
             "초기 비밀번호(PIN)가 그대로인 목장은 '미변경'으로 표시됩니다. 필요 시"
             " 개별 링크를 복사해 전달하세요."
         )
         base_url = st.text_input(
-            "배포된 앱 기본 주소 입력 (예: https://mychurch-mokjang.streamlit.app)",
-            value="https://본인앱주소.streamlit.app",
+            "배포된 앱 기본 주소 입력 (예: https://dpkc8625.streamlit.app)",
+            value="https://dpkc8625.streamlit.app",
         )
         link_df = df_acc[["목장명", "목자명", "PIN"]].copy()
         link_df["PIN 상태"] = link_df["PIN"].apply(
@@ -402,7 +497,7 @@ else:
             if "다음주예배장소" in last_record:
                 default_this_place = str(last_record["다음주예배장소"]).strip()
 
-    # 목장계정 탭에 미리 등록해 둔 목원 이름 목록 추출 (E열 이후 모든 열)
+    # 목장계정 탭에 등록된 목원 이름 목록 추출 (E열 이후 모든 열)
     preset_names = []
     extra_cols = [
         c for c in df_acc.columns if c not in ["목장명", "목자명", "PIN", "재적인원"]
@@ -413,7 +508,7 @@ else:
             preset_names.append(val)
 
     # ---------------------------------------------------------
-    # 1. 목장 인원 및 특별 가산점
+    # 1. 목장 인원 및 특별 가산점 (인원은 관리자만 변경 가능)
     # ---------------------------------------------------------
     st.subheader("1. 목장 인원 및 특별 가산점")
     c1, c2, c3 = st.columns(3)
@@ -423,13 +518,16 @@ else:
             if len(preset_names) > 0
             else int(mokjang_info["재적인원"])
         )
-        default_member_count = max(1, min(30, raw_count))
-        member_count = st.number_input(
-            "현재 재적 인원 (명)",
+        member_count = max(1, min(30, raw_count))
+        st.number_input(
+            "현재 재적 인원 (명) 🔒",
             min_value=1,
             max_value=30,
-            value=default_member_count,
+            value=member_count,
+            disabled=True,
+            help="재적 인원 변경은 관리자만 가능합니다.",
         )
+        st.caption("※ 인원 변경은 관리자에게 문의해 주세요.")
     with c2:
         new_member_count = st.number_input(
             f"새가족 수 (명) — 1명당 {int(SCORE_WEIGHTS['new_member_per_person'])}점",
@@ -469,7 +567,7 @@ else:
         )
 
     # ---------------------------------------------------------
-    # 3. 목원별 출석 횟수 및 성경 읽은 장수
+    # 3. 목원별 출석 횟수 및 성경 읽은 장수 (모든 출석 기본값 0)
     # ---------------------------------------------------------
     st.subheader("3. 목원별 출석 횟수 및 성경 읽은 장수")
     st.caption(
@@ -479,36 +577,25 @@ else:
 
     init_rows = []
     for idx in range(member_count):
-        if idx < len(prev_members):
-            pm = prev_members[idx]
-            row_item = {
-                "성명": pm.get("성명", f"목원{idx+1}"),
-                "새벽(0~5)": int(pm.get("새벽(0~5)", 0)),
-                "목장(0~1)": int(pm.get("목장(0~1)", 1)),
-                "주일저녁(0~1)": int(pm.get("주일저녁(0~1)", 0)),
-                "수요(0~1)": int(pm.get("수요(0~1)", 0)),
-                "금요(0~1)": int(pm.get("금요(0~1)", 0)),
-                "성경(장수)": int(pm.get("성경(장수)", 0)),
-            }
-            init_rows.append(row_item)
+        if idx < len(preset_names):
+            default_name = preset_names[idx]
+        elif idx < len(prev_members):
+            default_name = prev_members[idx].get("성명", f"목원{idx+1}")
+        elif idx == 0:
+            default_name = mokjang_info["목자명"]
         else:
-            if idx < len(preset_names):
-                default_name = preset_names[idx]
-            elif idx == 0:
-                default_name = mokjang_info["목자명"]
-            else:
-                default_name = f"목원{idx+1}"
+            default_name = f"목원{idx+1}"
 
-            row_item = {
-                "성명": default_name,
-                "새벽(0~5)": 0,
-                "목장(0~1)": 1,
-                "주일저녁(0~1)": 0,
-                "수요(0~1)": 0,
-                "금요(0~1)": 0,
-                "성경(장수)": 0,
-            }
-            init_rows.append(row_item)
+        row_item = {
+            "성명": default_name,
+            "새벽(0~5)": 0,
+            "목장(0~1)": 0,
+            "주일저녁(0~1)": 0,
+            "수요(0~1)": 0,
+            "금요(0~1)": 0,
+            "성경(장수)": 0,
+        }
+        init_rows.append(row_item)
 
     input_df = pd.DataFrame(init_rows)
 
@@ -615,8 +702,6 @@ else:
             members_json,
         ]
         ws_rec.append_row(new_row)
-        if int(mokjang_info["재적인원"]) != member_count:
-            ws_acc.update_cell(int(mokjang_row_idx) + 2, 4, member_count)
 
         fetch_all_records.clear()
         st.balloons()
