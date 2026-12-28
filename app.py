@@ -566,12 +566,12 @@ else:
         )
 
     # ---------------------------------------------------------
-    # 3. 목원별 출석 횟수 및 성경 읽은 장수 (성명 열 고정 + 모바일 폭 최적화)
+    # 3. 목원별 출석 횟수 및 성경 읽은 장수 (기존 라벨 유지 + 성명 열 고정)
     # ---------------------------------------------------------
     st.subheader("3. 목원별 출석 횟수 및 성경 읽은 장수")
     st.caption(
-        "새벽(0~5회), 나머지 예배(0~1회), 성경(장수)을 입력해 주세요. (모바일에서는"
-        " 왼쪽 이름 열이 고정됩니다)"
+        "새벽예배는 0~5회, 나머지 예배는 0 또는 1회로 입력해 주세요. (성경통독은"
+        " 목장 전체 합계 기준 10장당 1점, 10장 미만은 버림 처리됩니다)"
     )
 
     init_rows = []
@@ -604,25 +604,25 @@ else:
         hide_index=True,
         column_config={
             "성명": st.column_config.TextColumn(
-                "성명", width="small", pinned=True, required=True
+                "목원 성명", pinned=True, required=True
             ),
             "새벽(0~5)": st.column_config.NumberColumn(
-                "새벽", min_value=0, max_value=5, step=1, width="small"
+                "새벽(0~5)", min_value=0, max_value=5, step=1
             ),
             "목장(0~1)": st.column_config.NumberColumn(
-                "목장", min_value=0, max_value=1, step=1, width="small"
+                "목장(0~1)", min_value=0, max_value=1, step=1
             ),
             "주일저녁(0~1)": st.column_config.NumberColumn(
-                "주일저녁", min_value=0, max_value=1, step=1, width="small"
+                "주일저녁(0~1)", min_value=0, max_value=1, step=1
             ),
             "수요(0~1)": st.column_config.NumberColumn(
-                "수요", min_value=0, max_value=1, step=1, width="small"
+                "수요(0~1)", min_value=0, max_value=1, step=1
             ),
             "금요(0~1)": st.column_config.NumberColumn(
-                "금요", min_value=0, max_value=1, step=1, width="small"
+                "금요(0~1)", min_value=0, max_value=1, step=1
             ),
             "성경(장수)": st.column_config.NumberColumn(
-                "성경(장)", min_value=0, max_value=2000, step=1, width="small"
+                "성경 읽은 장수", min_value=0, max_value=2000, step=1
             ),
         },
     )
