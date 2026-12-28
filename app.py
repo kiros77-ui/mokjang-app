@@ -262,4 +262,451 @@ if is_admin_mode:
         extra_cols = [
             c
             for c in df_acc.columns
-            if c not in ["
+            if c not in ["목장명", "목자명", "PIN", "재적인원"]
+        ]
+        existing_names = []
+        for col_name in extra_cols:
+            val = str(m_info[col_name]).strip()
+            if val and val.lower() != "nan":
+                existing_names.append(val)
+
+        cur_count = (
+            len(existing_names)
+            if len(existing_names) > 0
+            else int(m_info["재적인원"])
+        )
+        cur_count = max(1, min(30, cur_count))
+
+        col_a, col_b = st.columns([1, 2])
+        with col_a:
+            admin_new_count = st.number_input(
+                f"{manage_mokjang} 재적 인원 (명)",
+                min_value=1,
+                max_value=30,
+                value=cur_count,
+                key="admin_member_count_input",
+            )
+        with col_b:
+            st.caption(
+                "아래 표에서 목원 이름을 입력·수정하고 저장하면 '목장계정' 시트의"
+                " 목원 명단과 재적 인원이 함께 업데이트됩니다."
+            )
+
+        name_rows = []
+        for i in range(admin_new_count):
+            default_n = (
+                existing_names[i]
+                if i < len(existing_names)
+                else (m_info["목자명"] if i == 0 else f"목원{i+1}")
+            )
+            name_rows.append({"번호": i + 1, "목원 성명": default_n})
+
+        edited_names_df = st.data_editor(
+            pd.DataFrame(name_rows),
+            use_container_width=True,
+            hide_index=True,
+            disabled=["번호"],
+            key=f"admin_names_editor_{manage_mokjang}_{admin_new_count}",
+        )
+
+        if st.button(
+            f"💾 {manage_mokjang} 인원 및 명단 저장하기",
+            type="primary",
+            use_container_width=True,
+        ):
+            new_names_list = [
+                str(n).strip()
+                for n in edited_names_df["목원 성명"].tolist()
+                if str(n).strip()
+            ]
+            padded_names = new_names_list + [""] * (30 - len(new_names_list))
+            ws_acc.update(f"E{sheet_row}:AH{sheet_row}", [padded_names])
+            fetch_all_records.clear()
+            st.success(
+                f"✅ {manage_mokjang}의 재적 인원이"
+                f" {len(new_names_list)}명으로 저장되었습니다!"
+            )
+
+    with tab4:
+        st.info(
+            "초기 비밀번호(PIN)가 그대로인 목장은 '미변경'으로 표시됩니다. 필요 시"
+            " 개별 링크를 복사해 전달하세요."
+        )
+        base_url = st.text_input(
+            "배포된 앱 기본 주소 입력 (예: https://dpkc8625.streamlit.app)",
+            value="https://dpkc8625.streamlit.app",
+        )
+        link_df = df_acc[["목장명", "목자명", "PIN"]].copy()
+        link_df["PIN 상태"] = link_df["PIN"].apply(
+            lambda p: (
+                "미변경(초기값)"
+                if str(p).strip().zfill(4) == INIT_PIN
+                else "변경완료"
+            )
+        )
+        link_df["전용 접속 링크"] = link_df["목장명"].apply(
+            lambda x: f"{base_url.rstrip('/')}/?mokjang={x}"
+        )
+        st.dataframe(link_df, use_container_width=True, hide_index=True)
+
+# =========================================================
+# 화면 A: 목장 인도자 점수 입력 (기본 화면)
+# =========================================================
+else:
+    st.title("⛪ 주간 목장 보고")
+    st.caption(
+        "매주 토요일 한 주간의 예배 출석과 성경통독을 정리해 제출해 주세요."
+    )
+
+    mokjang_list = df_acc["목장명"].tolist()
+    url_mokjang = st.query_params.get("mokjang", "")
+    default_idx = (
+        mokjang_list.index(url_mokjang) if url_mokjang in mokjang_list else 0
+    )
+
+    col1, col2, col3 = st.columns([1.2, 1, 1.2])
+    with col1:
+        selected_mokjang = st.selectbox(
+            "목장 선택", mokjang_list, index=default_idx
+        )
+    with col2:
+        pin_input = st.text_input(
+            "비밀번호 (PIN 4자리)", type="password", max_chars=4
+        )
+    with col3:
+        week_label = st.text_input(
+            "보고 주차 (토요일 마감 기준)", value=get_current_week_label()
+        )
+
+    mokjang_row_idx = df_acc[df_acc["목장명"] == selected_mokjang].index[0]
+    mokjang_info = df_acc.iloc[mokjang_row_idx]
+    correct_pin = str(mokjang_info["PIN"]).strip().zfill(4)
+
+    if not pin_input:
+        st.info("👆 비밀번호(PIN)를 입력하면 다음 단계가 열립니다.")
+        st.stop()
+    elif pin_input != correct_pin:
+        st.error("비밀번호(PIN)가 일치하지 않습니다. 관리자에게 문의하세요.")
+        st.stop()
+
+    # 초기 비밀번호(INIT_PIN) 그대로일 경우: 새 비밀번호 변경 강제
+    if correct_pin == INIT_PIN:
+        st.warning(
+            f"🔒 **{selected_mokjang}**은 현재 초기 비밀번호를 사용 중입니다."
+            " 보안을 위해 먼저 새 비밀번호 4자리를 설정해 주세요."
+        )
+        p1, p2, p3 = st.columns([1, 1, 1])
+        with p1:
+            first_pin1 = st.text_input(
+                "새 비밀번호 (숫자 4자리)",
+                type="password",
+                max_chars=4,
+                key="first_pin1",
+            )
+        with p2:
+            first_pin2 = st.text_input(
+                "새 비밀번호 확인",
+                type="password",
+                max_chars=4,
+                key="first_pin2",
+            )
+        with p3:
+            st.write("")
+            st.write("")
+            if st.button(
+                "새 비밀번호 저장 및 시작",
+                type="primary",
+                use_container_width=True,
+            ):
+                if len(first_pin1) != 4 or not first_pin1.isdigit():
+                    st.warning("비밀번호는 반드시 숫자 4자리로 입력해 주세요.")
+                elif first_pin1 == INIT_PIN:
+                    st.warning(
+                        f"초기 비밀번호({INIT_PIN})와 다른 새로운 4자리 숫자를"
+                        " 입력해 주세요."
+                    )
+                elif first_pin1 != first_pin2:
+                    st.error("두 비밀번호가 일치하지 않습니다.")
+                else:
+                    sheet_row_num = int(mokjang_row_idx) + 2
+                    ws_acc.update_cell(sheet_row_num, 3, first_pin1)
+                    fetch_all_records.clear()
+                    st.success(
+                        "🎉 새 비밀번호가 등록되었습니다! 위 '비밀번호 (PIN 4자리)'"
+                        " 칸에 방금 설정한 새 비밀번호를 입력하시면 바로 보고서"
+                        " 화면이 열립니다."
+                    )
+        st.stop()
+
+    st.success(
+        f"✅ **{selected_mokjang}** ({mokjang_info['목자명']} 목자님)"
+        " 인증되었습니다."
+    )
+
+    with st.expander("🔑 내 목장 비밀번호(PIN) 변경하기"):
+        st.caption("비밀번호를 다른 숫자 4자리로 변경할 수 있습니다.")
+        p1, p2, p3 = st.columns([1, 1, 1])
+        with p1:
+            new_pin1 = st.text_input(
+                "새 비밀번호 (숫자 4자리)",
+                type="password",
+                max_chars=4,
+                key="new_pin1",
+            )
+        with p2:
+            new_pin2 = st.text_input(
+                "새 비밀번호 확인",
+                type="password",
+                max_chars=4,
+                key="new_pin2",
+            )
+        with p3:
+            st.write("")
+            st.write("")
+            if st.button("비밀번호 저장", use_container_width=True):
+                if len(new_pin1) != 4 or not new_pin1.isdigit():
+                    st.warning("비밀번호는 반드시 숫자 4자리로 입력해 주세요.")
+                elif new_pin1 == INIT_PIN:
+                    st.warning(
+                        f"초기 비밀번호({INIT_PIN})는 사용할 수 없습니다. 다른"
+                        " 숫자를 입력해 주세요."
+                    )
+                elif new_pin1 != new_pin2:
+                    st.error("두 비밀번호가 일치하지 않습니다.")
+                else:
+                    sheet_row_num = int(mokjang_row_idx) + 2
+                    ws_acc.update_cell(sheet_row_num, 3, new_pin1)
+                    fetch_all_records.clear()
+                    st.success(
+                        f"🎉 {selected_mokjang}의 비밀번호가 변경되었습니다!"
+                        " 다음 접속 때부터 새 비밀번호를 입력해 주세요."
+                    )
+
+    # 이전 제출 기록 조회 (목원 명단 및 지난주 예고된 다음주 예배 장소 불러오기)
+    prev_members = []
+    default_this_place = ""
+    if not df_rec.empty:
+        prev_sub = df_rec[df_rec["목장명"] == selected_mokjang]
+        if not prev_sub.empty:
+            last_record = prev_sub.iloc[-1]
+            try:
+                prev_members = json.loads(last_record["목원상세JSON"])
+            except Exception:
+                prev_members = []
+            if "다음주예배장소" in last_record:
+                default_this_place = str(last_record["다음주예배장소"]).strip()
+
+    # 목장계정 탭에 등록된 목원 이름 목록 추출 (E열 이후 모든 열)
+    preset_names = []
+    extra_cols = [
+        c for c in df_acc.columns if c not in ["목장명", "목자명", "PIN", "재적인원"]
+    ]
+    for col_name in extra_cols:
+        val = str(mokjang_info[col_name]).strip()
+        if val and val.lower() != "nan":
+            preset_names.append(val)
+
+    # ---------------------------------------------------------
+    # 1. 목장 인원 및 특별 가산점 (인원은 관리자만 변경 가능)
+    # ---------------------------------------------------------
+    st.subheader("1. 목장 인원 및 특별 가산점")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        raw_count = (
+            len(preset_names)
+            if len(preset_names) > 0
+            else int(mokjang_info["재적인원"])
+        )
+        member_count = max(1, min(30, raw_count))
+        st.number_input(
+            "현재 재적 인원 (명) 🔒",
+            min_value=1,
+            max_value=30,
+            value=member_count,
+            disabled=True,
+            help="재적 인원 변경은 관리자만 가능합니다.",
+        )
+        st.caption("※ 인원 변경은 관리자에게 문의해 주세요.")
+    with c2:
+        new_member_count = st.number_input(
+            f"새가족 수 (명) — 1명당 {int(SCORE_WEIGHTS['new_member_per_person'])}점",
+            min_value=0,
+            max_value=30,
+            step=1,
+            value=0,
+        )
+        bonus_new = (
+            float(new_member_count) * SCORE_WEIGHTS["new_member_per_person"]
+        )
+    with c3:
+        st.write("")
+        st.write("")
+        edu_attended = st.checkbox(
+            f"인도자 교육 참석 (+{int(SCORE_WEIGHTS['leader_edu_fixed'])}점 고정)",
+            value=False,
+        )
+        bonus_edu = SCORE_WEIGHTS["leader_edu_fixed"] if edu_attended else 0.0
+
+    # ---------------------------------------------------------
+    # 2. 목장예배 장소 입력 (이번 주 / 다음 주)
+    # ---------------------------------------------------------
+    st.subheader("2. 목장예배 장소")
+    loc1, loc2 = st.columns(2)
+    with loc1:
+        this_week_place = st.text_input(
+            "이번 주 예배드린 장소",
+            value=default_this_place,
+            placeholder="예: 홍길동 집사 가정 / 교회 2층 소예배실",
+        )
+    with loc2:
+        next_week_place = st.text_input(
+            "다음 주 예배드릴 장소",
+            value="",
+            placeholder="예: 김철수 집사 가정 (미정 시 '미정' 입력)",
+        )
+
+    # ---------------------------------------------------------
+    # 3. 목원별 출석 횟수 및 성경 읽은 장수 (성명 열 고정 + 모바일 폭 최적화)
+    # ---------------------------------------------------------
+    st.subheader("3. 목원별 출석 횟수 및 성경 읽은 장수")
+    st.caption(
+        "새벽(0~5회), 나머지 예배(0~1회), 성경(장수)을 입력해 주세요. (모바일에서는"
+        " 왼쪽 이름 열이 고정됩니다)"
+    )
+
+    init_rows = []
+    for idx in range(member_count):
+        if idx < len(preset_names):
+            default_name = preset_names[idx]
+        elif idx < len(prev_members):
+            default_name = prev_members[idx].get("성명", f"목원{idx+1}")
+        elif idx == 0:
+            default_name = mokjang_info["목자명"]
+        else:
+            default_name = f"목원{idx+1}"
+
+        row_item = {
+            "성명": default_name,
+            "새벽(0~5)": 0,
+            "목장(0~1)": 0,
+            "주일저녁(0~1)": 0,
+            "수요(0~1)": 0,
+            "금요(0~1)": 0,
+            "성경(장수)": 0,
+        }
+        init_rows.append(row_item)
+
+    input_df = pd.DataFrame(init_rows)
+
+    edited_df = st.data_editor(
+        input_df,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "성명": st.column_config.TextColumn(
+                "성명", width="small", pinned=True, required=True
+            ),
+            "새벽(0~5)": st.column_config.NumberColumn(
+                "새벽", min_value=0, max_value=5, step=1, width="small"
+            ),
+            "목장(0~1)": st.column_config.NumberColumn(
+                "목장", min_value=0, max_value=1, step=1, width="small"
+            ),
+            "주일저녁(0~1)": st.column_config.NumberColumn(
+                "주일저녁", min_value=0, max_value=1, step=1, width="small"
+            ),
+            "수요(0~1)": st.column_config.NumberColumn(
+                "수요", min_value=0, max_value=1, step=1, width="small"
+            ),
+            "금요(0~1)": st.column_config.NumberColumn(
+                "금요", min_value=0, max_value=1, step=1, width="small"
+            ),
+            "성경(장수)": st.column_config.NumberColumn(
+                "성경(장)", min_value=0, max_value=2000, step=1, width="small"
+            ),
+        },
+    )
+
+    sum_dawn = int(edited_df["새벽(0~5)"].sum())
+    sum_cell = int(edited_df["목장(0~1)"].sum())
+    sum_sun = int(edited_df["주일저녁(0~1)"].sum())
+    sum_wed = int(edited_df["수요(0~1)"].sum())
+    sum_fri = int(edited_df["금요(0~1)"].sum())
+    sum_bible = int(edited_df["성경(장수)"].sum())
+
+    worship_raw_score = (
+        sum_dawn * SCORE_WEIGHTS["dawn"]
+        + sum_cell * SCORE_WEIGHTS["cell"]
+        + sum_sun * SCORE_WEIGHTS["sun_pm"]
+        + sum_wed * SCORE_WEIGHTS["wed"]
+        + sum_fri * SCORE_WEIGHTS["fri"]
+    )
+    max_worship_score = member_count * SCORE_WEIGHTS["max_per_person"]
+    worship_100_score = (
+        round((worship_raw_score / max_worship_score) * 100, 1)
+        if max_worship_score > 0
+        else 0.0
+    )
+    bible_units = sum_bible // 10
+    bible_score = round(float(bible_units) * SCORE_WEIGHTS["bible_per_10"], 1)
+
+    total_final_score = round(
+        worship_100_score + bible_score + bonus_new + bonus_edu, 1
+    )
+
+    st.divider()
+    st.subheader("4. 자동 환산 점수 미리보기")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric(
+        "예배 환산점수 (100점 만점)",
+        f"{worship_100_score} 점",
+        f"원점수 {int(worship_raw_score)}/{int(max_worship_score)}",
+    )
+    m2.metric(
+        "성경통독 점수",
+        f"{bible_score} 점",
+        f"총 {sum_bible}장 (10장 미만 버림)",
+    )
+    m3.metric(
+        "특별 가산점",
+        f"{int(bonus_new + bonus_edu)} 점",
+        f"새가족 {new_member_count}명({int(bonus_new)}점) + 교육 {int(bonus_edu)}점",
+    )
+    m4.metric("🏆 최종 종합점수", f"{total_final_score} 점")
+
+    if st.button(
+        "🚀 구글 시트에 최종 제출하기", type="primary", use_container_width=True
+    ):
+        kst = timezone(timedelta(hours=9))
+        now_str = datetime.now(kst).strftime("%Y-%m-%d %H:%M:%S")
+        members_json = edited_df.to_json(orient="records", force_ascii=False)
+
+        new_row = [
+            now_str,
+            week_label,
+            selected_mokjang,
+            member_count,
+            sum_dawn,
+            sum_cell,
+            sum_sun,
+            sum_wed,
+            sum_fri,
+            worship_raw_score,
+            worship_100_score,
+            sum_bible,
+            bible_score,
+            bonus_new,
+            bonus_edu,
+            total_final_score,
+            this_week_place.strip(),
+            next_week_place.strip(),
+            members_json,
+        ]
+        ws_rec.append_row(new_row)
+
+        fetch_all_records.clear()
+        st.balloons()
+        st.success(
+            f"✅ {selected_mokjang}의 [{week_label}] 보고서가 구글 시트에"
+            " 성공적으로 반영되었습니다!"
+        )
