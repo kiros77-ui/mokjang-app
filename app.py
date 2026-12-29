@@ -25,7 +25,7 @@ SCORE_WEIGHTS = {
     "max_per_person": 30.0,
     "bible_per_10": 1.0,
     "new_member_per_person": 50.0,  # 새가족 1명당 50점
-    "leader_edu_fixed": 3.0,  # 인도자 교육 참석 시 3점 고정
+    "return_member_per_person": 30.0,  # 장기결석자 복귀 1명당 30점
 }
 
 SPREADSHEET_NAME = "목장예배 보고서 및 출석·성경통독 점수 집계표"
@@ -71,10 +71,13 @@ def get_worksheets():
     try:
         ws_acc = sh.worksheet("목장계정")
     except gspread.WorksheetNotFound:
-        ws_acc = sh.add_worksheet(title="목장계정", rows=60, cols=35)
-        headers = ["목장명", "목자명", "PIN", "재적인원"] + [
-            f"목원{i}" for i in range(1, 31)
-        ]
+        ws_acc = sh.add_worksheet(title="목장계정", rows=60, cols=46)
+        headers = (
+            ["목장명", "목자명", "PIN", "재적인원"]
+            + [f"목원{i}" for i in range(1, 31)]
+            + [f"장기결석{i}" for i in range(1, 11)]
+            + ["장기결석인원(재적제외)"]
+        )
         ws_acc.append_row(headers)
         default_rows = [
             [f"{i}목장", f"{i}목자", INIT_PIN, 5] for i in range(1, 54)
@@ -84,7 +87,7 @@ def get_worksheets():
     try:
         ws_rec = sh.worksheet("주간제출기록")
     except gspread.WorksheetNotFound:
-        ws_rec = sh.add_worksheet(title="주간제출기록", rows=1000, cols=21)
+        ws_rec = sh.add_worksheet(title="주간제출기록", rows=1000, cols=22)
         ws_rec.append_row([
             "제출일시",
             "보고주차",
@@ -106,6 +109,7 @@ def get_worksheets():
             "다음주예배장소",
             "목장헌금",
             "목원상세JSON",
+            "장기결석복귀가산점",
         ])
 
     return ws_acc, ws_rec
@@ -117,6 +121,36 @@ def fetch_all_records():
     df_acc = pd.DataFrame(ws_acc.get_all_records())
     df_rec = pd.DataFrame(ws_rec.get_all_records())
     return df_acc, df_rec
+
+
+def extract_member_lists(mokjang_row, columns):
+    """목장계정 행에서 일반 목원(목원1~30)과 장기결석자(장기결석1~10) 명단을 분리 추출"""
+    active_cols = [f"목원{i}" for i in range(1, 31) if f"목원{i}" in columns]
+    long_abs_cols = [
+        f"장기결석{i}" for i in range(1, 11) if f"장기결석{i}" in columns
+    ]
+
+    if not active_cols:
+        active_cols = [
+            c
+            for c in columns
+            if c not in ["목장명", "목자명", "PIN", "재적인원"]
+            and not str(c).startswith("장기결석")
+        ]
+
+    active_names = []
+    for col in active_cols:
+        val = str(mokjang_row[col]).strip()
+        if val and val.lower() != "nan":
+            active_names.append(val)
+
+    long_abs_names = []
+    for col in long_abs_cols:
+        val = str(mokjang_row[col]).strip()
+        if val and val.lower() != "nan":
+            long_abs_names.append(val)
+
+    return active_names, long_abs_names
 
 
 try:
@@ -157,7 +191,7 @@ if is_admin_mode:
     tab1, tab2, tab3, tab4 = st.tabs([
         "🏆 전체 순위 및 환산 점수표",
         "🚨 미제출 목장 확인",
-        "👥 목장별 재적 인원 관리",
+        "👥 목장별 인원 및 장기결석자 관리",
         "🔗 목장별 전용 링크 및 PIN 현황",
     ])
 
@@ -185,6 +219,8 @@ if is_admin_mode:
                 .fillna(0)
                 .astype(int)
             )
+            if "장기결석복귀가산점" not in latest_df.columns:
+                latest_df["장기결석복귀가산점"] = 0
 
             submitted_count = len(latest_df)
             total_mokjang = len(df_acc)
@@ -221,7 +257,7 @@ if is_admin_mode:
                 "성경총장수",
                 "성경통독점수",
                 "새가족가산점",
-                "교육가산점",
+                "장기결석복귀가산점",
                 "최종종합점수",
                 "목장헌금",
                 "이번주예배장소",
@@ -267,8 +303,9 @@ if is_admin_mode:
 
     with tab3:
         st.info(
-            "목장 인도자 화면에서는 재적 인원이 잠금 처리되어 있으며, 이곳에서"
-            " 관리자만 각 목장의 재적 인원과 목원 명단을 수정할 수 있습니다."
+            "일반 활동 목원(재적 인원 분모 반영)과 장기결석자(재적 인원 분모"
+            " 제외)를 구분해 관리할 수 있습니다. 목장 인도자 화면에서는 두 명단이"
+            " 모두 표시됩니다."
         )
         manage_mokjang = st.selectbox(
             "인원을 수정할 목장 선택",
@@ -279,72 +316,108 @@ if is_admin_mode:
         m_info = df_acc.iloc[m_idx]
         sheet_row = int(m_idx) + 2
 
-        extra_cols = [
-            c
-            for c in df_acc.columns
-            if c not in ["목장명", "목자명", "PIN", "재적인원"]
-        ]
-        existing_names = []
-        for col_name in extra_cols:
-            val = str(m_info[col_name]).strip()
-            if val and val.lower() != "nan":
-                existing_names.append(val)
-
-        cur_count = (
-            len(existing_names)
-            if len(existing_names) > 0
+        existing_active, existing_long_abs = extract_member_lists(
+            m_info, df_acc.columns
+        )
+        cur_active_count = (
+            len(existing_active)
+            if len(existing_active) > 0
             else int(m_info["재적인원"])
         )
-        cur_count = max(1, min(30, cur_count))
+        cur_active_count = max(1, min(30, cur_active_count))
+        cur_long_abs_count = max(0, min(10, len(existing_long_abs)))
 
-        col_a, col_b = st.columns([1, 2])
+        col_a, col_b = st.columns(2)
         with col_a:
-            admin_new_count = st.number_input(
-                f"{manage_mokjang} 재적 인원 (명)",
+            st.subheader("1) 일반 활동 목원 (점수 기준 인원)")
+            admin_active_count = st.number_input(
+                f"{manage_mokjang} 일반 재적 인원 (명)",
                 min_value=1,
                 max_value=30,
-                value=cur_count,
-                key="admin_member_count_input",
+                value=cur_active_count,
+                key="admin_active_count_input",
             )
+            active_rows = []
+            for i in range(admin_active_count):
+                default_n = (
+                    existing_active[i]
+                    if i < len(existing_active)
+                    else (m_info["목자명"] if i == 0 else f"목원{i+1}")
+                )
+                active_rows.append({"번호": i + 1, "일반 목원 성명": default_n})
+            edited_active_df = st.data_editor(
+                pd.DataFrame(active_rows),
+                use_container_width=True,
+                hide_index=True,
+                disabled=["번호"],
+                key=f"admin_active_editor_{manage_mokjang}_{admin_active_count}",
+            )
+
         with col_b:
-            st.caption(
-                "아래 표에서 목원 이름을 입력·수정하고 저장하면 '목장계정' 시트의"
-                " 목원 명단과 재적 인원이 함께 업데이트됩니다."
+            st.subheader("2) 장기결석자 명단 (재적 인원 제외)")
+            admin_long_abs_count = st.number_input(
+                f"{manage_mokjang} 장기결석 인원 (명)",
+                min_value=0,
+                max_value=10,
+                value=cur_long_abs_count,
+                key="admin_long_abs_count_input",
             )
-
-        name_rows = []
-        for i in range(admin_new_count):
-            default_n = (
-                existing_names[i]
-                if i < len(existing_names)
-                else (m_info["목자명"] if i == 0 else f"목원{i+1}")
-            )
-            name_rows.append({"번호": i + 1, "목원 성명": default_n})
-
-        edited_names_df = st.data_editor(
-            pd.DataFrame(name_rows),
-            use_container_width=True,
-            hide_index=True,
-            disabled=["번호"],
-            key=f"admin_names_editor_{manage_mokjang}_{admin_new_count}",
-        )
+            if admin_long_abs_count > 0:
+                long_abs_rows = []
+                for i in range(admin_long_abs_count):
+                    default_la = (
+                        existing_long_abs[i]
+                        if i < len(existing_long_abs)
+                        else f"장기결석{i+1}"
+                    )
+                    long_abs_rows.append(
+                        {"번호": i + 1, "장기결석자 성명": default_la}
+                    )
+                edited_long_abs_df = st.data_editor(
+                    pd.DataFrame(long_abs_rows),
+                    use_container_width=True,
+                    hide_index=True,
+                    disabled=["번호"],
+                    key=(
+                        f"admin_long_abs_editor_{manage_mokjang}_{admin_long_abs_count}"
+                    ),
+                )
+            else:
+                edited_long_abs_df = pd.DataFrame(columns=["번호", "장기결석자 성명"])
+                st.caption("등록된 장기결석자가 없습니다.")
 
         if st.button(
-            f"💾 {manage_mokjang} 인원 및 명단 저장하기",
+            f"💾 {manage_mokjang} 일반 목원 및 장기결석자 저장하기",
             type="primary",
             use_container_width=True,
         ):
-            new_names_list = [
+            new_active_list = [
                 str(n).strip()
-                for n in edited_names_df["목원 성명"].tolist()
+                for n in edited_active_df["일반 목원 성명"].tolist()
                 if str(n).strip()
             ]
-            padded_names = new_names_list + [""] * (30 - len(new_names_list))
-            ws_acc.update(f"E{sheet_row}:AH{sheet_row}", [padded_names])
+            new_long_abs_list = (
+                [
+                    str(n).strip()
+                    for n in edited_long_abs_df["장기결석자 성명"].tolist()
+                    if str(n).strip()
+                ]
+                if not edited_long_abs_df.empty
+                else []
+            )
+            padded_active = new_active_list + [""] * (30 - len(new_active_list))
+            padded_long_abs = new_long_abs_list + [""] * (
+                10 - len(new_long_abs_list)
+            )
+            ws_acc.update(
+                f"E{sheet_row}:AR{sheet_row}",
+                [padded_active + padded_long_abs],
+            )
             fetch_all_records.clear()
             st.success(
-                f"✅ {manage_mokjang}의 재적 인원이"
-                f" {len(new_names_list)}명으로 저장되었습니다!"
+                f"✅ {manage_mokjang} 저장 완료! (일반 재적"
+                f" {len(new_active_list)}명 / 장기결석"
+                f" {len(new_long_abs_list)}명)"
             )
 
     with tab4:
@@ -516,37 +589,40 @@ else:
             if "다음주예배장소" in last_record:
                 default_this_place = str(last_record["다음주예배장소"]).strip()
 
-    # 목장계정 탭에 등록된 목원 이름 목록 추출 (E열 이후 모든 열)
-    preset_names = []
-    extra_cols = [
-        c for c in df_acc.columns if c not in ["목장명", "목자명", "PIN", "재적인원"]
-    ]
-    for col_name in extra_cols:
-        val = str(mokjang_info[col_name]).strip()
-        if val and val.lower() != "nan":
-            preset_names.append(val)
+    # 목장계정 탭에서 일반 목원과 장기결석자 명단 모두 추출
+    preset_active_names, preset_long_abs_names = extract_member_lists(
+        mokjang_info, df_acc.columns
+    )
 
     # ---------------------------------------------------------
-    # 1. 목장 인원 및 특별 가산점 (인원은 관리자만 변경 가능)
+    # 1. 목장 인원 및 특별 가산점 (점수 기준 인원 = 일반 목원만 계산)
     # ---------------------------------------------------------
     st.subheader("1. 목장 인원 및 특별 가산점")
     c1, c2, c3 = st.columns(3)
     with c1:
-        raw_count = (
-            len(preset_names)
-            if len(preset_names) > 0
+        raw_active_count = (
+            len(preset_active_names)
+            if len(preset_active_names) > 0
             else int(mokjang_info["재적인원"])
         )
-        member_count = max(1, min(30, raw_count))
+        active_member_count = max(1, min(30, raw_active_count))
+        long_abs_count = len(preset_long_abs_names)
         st.number_input(
-            "현재 재적 인원 (명) 🔒",
+            "점수 기준 재적 인원 (명) 🔒",
             min_value=1,
             max_value=30,
-            value=member_count,
+            value=active_member_count,
             disabled=True,
-            help="재적 인원 변경은 관리자만 가능합니다.",
+            help="일반 활동 목원만 예배 환산점수 기준 인원에 포함됩니다.",
         )
-        st.caption("※ 인원 변경은 관리자에게 문의해 주세요.")
+        if long_abs_count > 0:
+            st.caption(
+                f"※ 일반 {active_member_count}명 + 장기결석 {long_abs_count}명(점수"
+                " 기준 제외) = 총"
+                f" {active_member_count + long_abs_count}명 표시"
+            )
+        else:
+            st.caption("※ 인원 변경은 관리자에게 문의해 주세요.")
     with c2:
         new_member_count = st.number_input(
             f"새가족 수 (명) — 1명당 {int(SCORE_WEIGHTS['new_member_per_person'])}점",
@@ -559,13 +635,18 @@ else:
             float(new_member_count) * SCORE_WEIGHTS["new_member_per_person"]
         )
     with c3:
-        st.write("")
-        st.write("")
-        edu_attended = st.checkbox(
-            f"인도자 교육 참석 (+{int(SCORE_WEIGHTS['leader_edu_fixed'])}점 고정)",
-            value=False,
+        return_member_count = st.number_input(
+            "장기결석자 복귀 (명) — 1명당"
+            f" {int(SCORE_WEIGHTS['return_member_per_person'])}점",
+            min_value=0,
+            max_value=30,
+            step=1,
+            value=0,
         )
-        bonus_edu = SCORE_WEIGHTS["leader_edu_fixed"] if edu_attended else 0.0
+        bonus_return = (
+            float(return_member_count)
+            * SCORE_WEIGHTS["return_member_per_person"]
+        )
 
     # ---------------------------------------------------------
     # 2. 목장예배 장소 및 헌금 입력 (이번 주 / 다음 주 / 목장헌금)
@@ -595,18 +676,19 @@ else:
         st.caption(f"💰 입력 금액: **{int(offering_amount):,}원**")
 
     # ---------------------------------------------------------
-    # 3. 목원별 출석 횟수 및 성경 읽은 장수 (기존 라벨 유지 + 성명 열 고정)
+    # 3. 목원별 출석 횟수 및 성경 읽은 장수 (일반 목원 + 장기결석자 전체 표시)
     # ---------------------------------------------------------
     st.subheader("3. 목원별 출석 횟수 및 성경 읽은 장수")
     st.caption(
-        "새벽예배는 0~5회, 나머지 예배는 0 또는 1회로 입력해 주세요. (성경통독은"
-        " 목장 전체 합계 기준 10장당 1점, 10장 미만은 버림 처리됩니다)"
+        "새벽예배는 0~5회, 나머지 예배는 0 또는 1회로 입력해 주세요. (장기결석자도"
+        " 함께 표시되며, 예배 환산점수 기준 인원에는 포함되지 않습니다)"
     )
 
     init_rows = []
-    for idx in range(member_count):
-        if idx < len(preset_names):
-            default_name = preset_names[idx]
+    # 일반 활동 목원 행 구성
+    for idx in range(active_member_count):
+        if idx < len(preset_active_names):
+            default_name = preset_active_names[idx]
         elif idx < len(prev_members):
             default_name = prev_members[idx].get("성명", f"목원{idx+1}")
         elif idx == 0:
@@ -614,16 +696,29 @@ else:
         else:
             default_name = f"목원{idx+1}"
 
-        row_item = {
+        init_rows.append({
             "성명": default_name,
+            "구분": "일반",
             "새벽(0~5)": 0,
             "목장(0~1)": 0,
             "주일저녁(0~1)": 0,
             "수요(0~1)": 0,
             "금요(0~1)": 0,
             "성경(장수)": 0,
-        }
-        init_rows.append(row_item)
+        })
+
+    # 장기결석자 행 추가 (인도자 화면에서 모두 보이도록 표시)
+    for la_name in preset_long_abs_names:
+        init_rows.append({
+            "성명": la_name,
+            "구분": "장기결석",
+            "새벽(0~5)": 0,
+            "목장(0~1)": 0,
+            "주일저녁(0~1)": 0,
+            "수요(0~1)": 0,
+            "금요(0~1)": 0,
+            "성경(장수)": 0,
+        })
 
     input_df = pd.DataFrame(init_rows)
 
@@ -631,10 +726,12 @@ else:
         input_df,
         use_container_width=True,
         hide_index=True,
+        disabled=["구분"],
         column_config={
             "성명": st.column_config.TextColumn(
                 "목원 성명", pinned=True, required=True
             ),
+            "구분": st.column_config.TextColumn("구분", width="small"),
             "새벽(0~5)": st.column_config.NumberColumn(
                 "새벽(0~5)", min_value=0, max_value=5, step=1
             ),
@@ -670,7 +767,8 @@ else:
         + sum_wed * SCORE_WEIGHTS["wed"]
         + sum_fri * SCORE_WEIGHTS["fri"]
     )
-    max_worship_score = member_count * SCORE_WEIGHTS["max_per_person"]
+    # 분모는 일반 활동 목원 수(active_member_count)만 반영
+    max_worship_score = active_member_count * SCORE_WEIGHTS["max_per_person"]
     worship_100_score = (
         round((worship_raw_score / max_worship_score) * 100, 1)
         if max_worship_score > 0
@@ -680,7 +778,7 @@ else:
     bible_score = round(float(bible_units) * SCORE_WEIGHTS["bible_per_10"], 1)
 
     total_final_score = round(
-        worship_100_score + bible_score + bonus_new + bonus_edu, 1
+        worship_100_score + bible_score + bonus_new + bonus_return, 1
     )
 
     st.divider()
@@ -698,8 +796,9 @@ else:
     )
     m3.metric(
         "특별 가산점",
-        f"{int(bonus_new + bonus_edu)} 점",
-        f"새가족 {new_member_count}명({int(bonus_new)}점) + 교육 {int(bonus_edu)}점",
+        f"{int(bonus_new + bonus_return)} 점",
+        f"새가족 {new_member_count}명({int(bonus_new)}점) + 복귀"
+        f" {return_member_count}명({int(bonus_return)}점)",
     )
     m4.metric("🏆 최종 종합점수", f"{total_final_score} 점")
 
@@ -710,11 +809,12 @@ else:
         now_str = datetime.now(kst).strftime("%Y-%m-%d %H:%M:%S")
         members_json = edited_df.to_json(orient="records", force_ascii=False)
 
+        # 주간제출기록 A~U열 순서에 맞춰 저장 (O열 교육가산점은 0으로 기록, U열에 장기결석복귀가산점 기록)
         new_row = [
             now_str,
             week_label,
             selected_mokjang,
-            member_count,
+            active_member_count,
             sum_dawn,
             sum_cell,
             sum_sun,
@@ -725,12 +825,13 @@ else:
             sum_bible,
             bible_score,
             bonus_new,
-            bonus_edu,
+            0.0,
             total_final_score,
             this_week_place.strip(),
             next_week_place.strip(),
             int(offering_amount),
             members_json,
+            bonus_return,
         ]
         ws_rec.append_row(new_row)
 
