@@ -84,7 +84,7 @@ def get_worksheets():
     try:
         ws_rec = sh.worksheet("주간제출기록")
     except gspread.WorksheetNotFound:
-        ws_rec = sh.add_worksheet(title="주간제출기록", rows=1000, cols=20)
+        ws_rec = sh.add_worksheet(title="주간제출기록", rows=1000, cols=21)
         ws_rec.append_row([
             "제출일시",
             "보고주차",
@@ -104,6 +104,7 @@ def get_worksheets():
             "최종종합점수",
             "이번주예배장소",
             "다음주예배장소",
+            "목장헌금",
             "목원상세JSON",
         ])
 
@@ -177,13 +178,22 @@ if is_admin_mode:
             latest_df.index = latest_df.index + 1
             latest_df.index.name = "순위"
 
+            if "목장헌금" not in latest_df.columns:
+                latest_df["목장헌금"] = 0
+            latest_df["목장헌금"] = (
+                pd.to_numeric(latest_df["목장헌금"], errors="coerce")
+                .fillna(0)
+                .astype(int)
+            )
+
             submitted_count = len(latest_df)
             total_mokjang = len(df_acc)
             avg_final = round(latest_df["최종종합점수"].mean(), 1)
             total_bible = int(latest_df["성경총장수"].sum())
+            total_offering = int(latest_df["목장헌금"].sum())
             top_mokjang = latest_df.iloc[0]["목장명"]
 
-            k1, k2, k3, k4 = st.columns(4)
+            k1, k2, k3, k4, k5 = st.columns(5)
             k1.metric(
                 "제출 완료 목장",
                 f"{submitted_count} / {total_mokjang}개",
@@ -191,7 +201,8 @@ if is_admin_mode:
             )
             k2.metric("전체 평균 종합점수", f"{avg_final} 점")
             k3.metric("금주 전체 성경통독", f"{total_bible:,} 장")
-            k4.metric(
+            k4.metric("금주 전체 목장헌금", f"{total_offering:,} 원")
+            k5.metric(
                 "현재 1위 목장",
                 top_mokjang,
                 f"{latest_df.iloc[0]['최종종합점수']} 점",
@@ -212,12 +223,21 @@ if is_admin_mode:
                 "새가족가산점",
                 "교육가산점",
                 "최종종합점수",
+                "목장헌금",
                 "이번주예배장소",
                 "다음주예배장소",
                 "제출일시",
             ]
             display_cols = [c for c in base_cols if c in latest_df.columns]
-            st.dataframe(latest_df[display_cols], use_container_width=True)
+            st.dataframe(
+                latest_df[display_cols],
+                use_container_width=True,
+                column_config={
+                    "목장헌금": st.column_config.NumberColumn(
+                        "목장헌금(원)", format="%,d"
+                    )
+                },
+            )
 
             csv_data = (
                 latest_df[display_cols].to_csv(index=True).encode("utf-8-sig")
@@ -548,10 +568,10 @@ else:
         bonus_edu = SCORE_WEIGHTS["leader_edu_fixed"] if edu_attended else 0.0
 
     # ---------------------------------------------------------
-    # 2. 목장예배 장소 입력 (이번 주 / 다음 주)
+    # 2. 목장예배 장소 및 헌금 입력 (이번 주 / 다음 주 / 목장헌금)
     # ---------------------------------------------------------
-    st.subheader("2. 목장예배 장소")
-    loc1, loc2 = st.columns(2)
+    st.subheader("2. 목장예배 장소 및 헌금")
+    loc1, loc2, loc3 = st.columns(3)
     with loc1:
         this_week_place = st.text_input(
             "이번 주 예배드린 장소",
@@ -564,6 +584,15 @@ else:
             value="",
             placeholder="예: 김철수 집사 가정 (미정 시 '미정' 입력)",
         )
+    with loc3:
+        offering_amount = st.number_input(
+            "이번 주 목장헌금 (원)",
+            min_value=0,
+            max_value=100_000_000,
+            step=1000,
+            value=0,
+        )
+        st.caption(f"💰 입력 금액: **{int(offering_amount):,}원**")
 
     # ---------------------------------------------------------
     # 3. 목원별 출석 횟수 및 성경 읽은 장수 (기존 라벨 유지 + 성명 열 고정)
@@ -700,6 +729,7 @@ else:
             total_final_score,
             this_week_place.strip(),
             next_week_place.strip(),
+            int(offering_amount),
             members_json,
         ]
         ws_rec.append_row(new_row)
@@ -707,6 +737,7 @@ else:
         fetch_all_records.clear()
         st.balloons()
         st.success(
-            f"✅ {selected_mokjang}의 [{week_label}] 보고서가 구글 시트에"
-            " 성공적으로 반영되었습니다!"
+            f"✅ {selected_mokjang}의 [{week_label}] 보고서(목장헌금"
+            f" {int(offering_amount):,}원)가 구글 시트에 성공적으로"
+            " 반영되었습니다!"
         )
