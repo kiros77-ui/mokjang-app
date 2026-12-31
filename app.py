@@ -23,7 +23,8 @@ SCORE_WEIGHTS = {
     "wed": 5.0,
     "fri": 5.0,
     "max_per_person": 30.0,
-    "bible_per_10": 1.0,
+    "bible_min_chapters": 30,  # 목장 합산 30장 이상 달성 기준
+    "bible_bonus_fixed": 3.0,  # 30장 이상 시 3점 고정 가산점
     "new_member_per_person": 50.0,  # 새가족 1명당 50점
     "return_member_per_person": 30.0,  # 장기결석자 복귀 1명당 30점
 }
@@ -680,8 +681,8 @@ else:
     # ---------------------------------------------------------
     st.subheader("3. 목원별 출석 횟수 및 성경 읽은 장수")
     st.caption(
-        "새벽예배는 0~5회, 나머지 예배는 0 또는 1회로 입력해 주세요. (장기결석자도"
-        " 함께 표시되며, 예배 환산점수 기준 인원에는 포함되지 않습니다)"
+        "새벽예배는 0~5회, 나머지 예배는 0 또는 1회로 입력해 주세요. (성경읽기는"
+        " 목장 전체 합산 30장 이상 시 3점 고정 가산점이 부여됩니다)"
     )
 
     init_rows = []
@@ -774,8 +775,12 @@ else:
         if max_worship_score > 0
         else 0.0
     )
-    bible_units = sum_bible // 10
-    bible_score = round(float(bible_units) * SCORE_WEIGHTS["bible_per_10"], 1)
+    # 성경통독 점수: 목장 합산 30장 이상이면 3점 고정, 미만이면 0점
+    bible_score = (
+        SCORE_WEIGHTS["bible_bonus_fixed"]
+        if sum_bible >= SCORE_WEIGHTS["bible_min_chapters"]
+        else 0.0
+    )
 
     total_final_score = round(
         worship_100_score + bible_score + bonus_new + bonus_return, 1
@@ -792,7 +797,7 @@ else:
     m2.metric(
         "성경통독 점수",
         f"{bible_score} 점",
-        f"총 {sum_bible}장 (10장 미만 버림)",
+        f"총 {sum_bible}장 ({'30장 이상 달성 +3점' if bible_score > 0 else '30장 미만 0점'})",
     )
     m3.metric(
         "특별 가산점",
